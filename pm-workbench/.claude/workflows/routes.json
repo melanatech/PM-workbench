@@ -7,21 +7,24 @@
     "haiku": "claude-4.5-haiku-thinking",
     "inherit": "inherit"
   },
-  "_alt_models_note": "Non-Claude models for the editors that can pick them (Cursor, Codex). Claude Code stays Claude-only: its subagent model must be an Anthropic alias, and the enforce_model_routing hook blocks anything else. 'creative' is the lane for drafting and rewriting where a different model's voice may read better; no workflow is assigned to it until the PM picks them. 'verified' says how each id was checked on 2026-12-01.",
+  "_alt_models_note": "Non-Claude models, named by FAMILY, never by version. scripts/alt_model.py resolves a family to the newest id the gateway or Cursor lists, so a new release is picked up and an old one is never named. Families: luna = cheap, terra = mid, sol = high, astra = top. task_lanes says which kinds of work go to which lane. Claude Code subagents stay Claude-only (the routing hook blocks anything else); Claude Code and Cursor reach these models by calling `python3 scripts/alt_model.py ask --task <task> --prompt-file <file>`. Codex's own model is set in its config, not here.",
   "alt_models": {
-    "cursor": {
-      "cheap": "gpt-5.6-luna-high",
-      "mid": "gpt-5.6-terra-medium",
-      "high": "gpt-5.6-sol-high",
-      "creative": "gpt-5.6-sol-high",
-      "verified": "listed by `agent --list-models`; not run"
+    "provider": "gpt",
+    "lanes": {
+      "cheap": "luna",
+      "mid": "terra",
+      "high": "sol",
+      "top": "astra",
+      "creative": "astra"
     },
-    "codex": {
-      "cheap": "gpt-6-luna",
-      "mid": "gpt-6.1-terra",
-      "high": "gpt-6.2-sol",
-      "creative": "gpt-6.2-sol",
-      "verified": "gpt-6-luna, gpt-6.1-terra and gpt-6.2-sol answered a tool call through the gateway Messages endpoint; Codex itself uses the Responses endpoint, tested only for gpt-6.1-sol (its current default); gpt-6.2-astra exists on the gateway and was not called"
+    "cursor_effort_default": "high",
+    "task_lanes": {
+      "generic-writing": "creative",
+      "human-facing-draft": "creative",
+      "external-review-draft": "creative",
+      "prototype-design-plan": "creative",
+      "voice-check": "creative",
+      "brainstorm": "creative"
     }
   },
   "clusters": {

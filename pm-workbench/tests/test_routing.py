@@ -634,14 +634,23 @@ if __name__ == "__main__":
 
 
 class AltModelsTests(unittest.TestCase):
-    """Non-Claude models are mapped for the editors that can pick them, never for Claude Code."""
+    """Non-Claude models are named by family, resolved to the newest id at call time, and never given to Claude Code agents."""
 
-    def test_each_editor_maps_every_lane_to_a_nonempty_id(self):
-        alt = json.loads((WORKBENCH / ".claude" / "workflows" / "routes.json").read_text(encoding="utf-8"))["alt_models"]
-        self.assertEqual(set(alt), {"cursor", "codex"})
-        for editor, lanes in alt.items():
-            for lane in ("cheap", "mid", "high", "creative", "verified"):
-                self.assertTrue(str(lanes.get(lane, "")).strip(), f"{editor}.{lane} is empty")
+    def alt(self):
+        return json.loads((WORKBENCH / ".claude" / "workflows" / "routes.json").read_text(encoding="utf-8"))["alt_models"]
+
+    def test_lanes_name_families_not_version_numbers(self):
+        alt = self.alt()
+        for lane, family in alt["lanes"].items():
+            self.assertRegex(family, r"^[a-z]+$", f"{lane}: {family!r} must be a family name with no digits")
+        self.assertEqual({alt["lanes"][k] for k in ("cheap", "mid", "high", "top")}, {"luna", "terra", "sol", "astra"})
+
+    def test_every_task_points_at_a_real_lane(self):
+        alt = self.alt()
+        for expected in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan", "voice-check", "brainstorm"):
+            self.assertIn(expected, alt["task_lanes"])
+        for task, lane in alt["task_lanes"].items():
+            self.assertIn(lane, alt["lanes"], task)
 
     def test_claude_agents_never_name_a_non_claude_model(self):
         for path in (WORKBENCH / ".claude" / "agents").glob("*.md"):

@@ -1,0 +1,73 @@
+"""alt_model.py resolves a model FAMILY to the newest id a source lists, and never names a version in routes.json."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(KIT / "scripts"))
+import alt_model  # noqa: E402
+
+GATEWAY = ["gpt-5.6-sol", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-6.1-terra", "gpt-6.2-astra",
+           "gpt-6-astra", "bedrock/gpt-5.6-sol", "gpt-5.5", "claude-haiku-5-5"]
+CURSOR = ["gpt-5.6-sol-high", "gpt-5.6-sol-low", "gpt-5.6-luna-high", "gpt-5.6-terra-high", "gpt-5.5-high", "claude-opus-5-5-high"]
+
+
+class Resolve(unittest.TestCase):
+    def test_newest_version_of_each_family_wins(self):
+        self.assertEqual(alt_model.newest(GATEWAY, "sol"), "gpt-6.2-sol")
+        self.assertEqual(alt_model.newest(GATEWAY, "luna"), "gpt-6-luna")
+        self.assertEqual(alt_model.newest(GATEWAY, "terra"), "gpt-6.1-terra")
+        self.assertEqual(alt_model.newest(GATEWAY, "astra"), "gpt-6.2-astra")
+
+    def test_a_release_that_is_not_listed_yet_is_not_invented(self):
+        self.assertIsNone(alt_model.newest(["gpt-6-sol"], "astra"))
+
+    def test_six_point_two_beats_six_point_ten_by_number_not_by_text(self):
+        self.assertEqual(alt_model.newest(["gpt-6.9-sol", "gpt-6.10-sol", "gpt-6.2-sol"], "sol"), "gpt-6.10-sol")
+
+    def test_cursor_ids_are_matched_with_their_effort(self):
+        alt = alt_model.load_alt()
+        self.assertEqual(alt_model.resolve("sol", "cursor", alt, CURSOR), "gpt-5.6-sol-high")
+        self.assertIsNone(alt_model.resolve("astra", "cursor", alt, CURSOR))
+
+    def test_a_prefixed_gateway_alias_is_not_picked(self):
+        self.assertNotEqual(alt_model.newest(["bedrock/gpt-9-sol", "gpt-6-sol"], "sol"), "bedrock/gpt-9-sol")
+
+
+class Routes(unittest.TestCase):
+    def test_no_lane_or_task_names_a_version(self):
+        alt = alt_model.load_alt()
+        self.assertTrue(all(f.isalpha() for f in alt["lanes"].values()))
+
+    def test_every_requested_task_has_a_lane(self):
+        alt = alt_model.load_alt()
+        for task in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan", "voice-check", "brainstorm"):
+            self.assertEqual(alt_model.lane_family(alt, task=task), alt["lanes"]["creative"])
+
+    def test_an_unknown_task_or_lane_stops_with_a_message(self):
+        alt = alt_model.load_alt()
+        with self.assertRaises(SystemExit):
+            alt_model.lane_family(alt, task="no-such-task")
+        with self.assertRaises(SystemExit):
+            alt_model.lane_family(alt, lane="no-such-lane")
+
+
+class Cli(unittest.TestCase):
+    def test_ask_prints_the_reply_and_exits_zero_with_a_fake_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = Path(tmp) / "p.md"
+            prompt.write_text("Write one line.")
+            env = {**os.environ, "ALT_MODEL_FAKE_REPLY": "A line."}
+            out = subprocess.run([sys.executable, str(KIT / "scripts" / "alt_model.py"), "ask", "--task", "brainstorm", "--prompt-file", str(prompt)],
+                                 capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.strip(), "A line.")
+            self.assertIn("alt model", out.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

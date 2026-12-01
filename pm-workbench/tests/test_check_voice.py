@@ -244,7 +244,7 @@ class JudgeTests(unittest.TestCase):
                 "print('{\"pass\": true}')\n"
             )
             fake.chmod(0o755)
-            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake)}):
+            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake), "VOICE_CHECK_ALT": "0"}):
                 for leaked in ("CHECK_VOICE_REPLY", "VOICE_CHECK_CWD"):
                     os.environ.pop(leaked, None)
                 self.assertIsNotNone(check_voice.ask_model("Judge this."))
@@ -266,7 +266,7 @@ class JudgeTests(unittest.TestCase):
                 "sys.exit(1)\n"
             )
             fake.chmod(0o755)
-            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake)}):
+            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake), "VOICE_CHECK_ALT": "0"}):
                 os.environ.pop("CHECK_VOICE_REPLY", None)
                 raw = check_voice.ask_model("Judge this.")
             verdict = check_voice._parse(raw)
@@ -290,6 +290,36 @@ class JudgeTests(unittest.TestCase):
         check_voice.evaluate(text, check_voice.DEFAULT_RUBRIC, ask=ask)
         self.assertNotIn('{"not": "a sentence"}', seen["prompt"])
         self.assertIn("The customer opens the report and reads the table.", seen["prompt"])
+
+
+class AltModelJudgeTests(unittest.TestCase):
+    """The voice-check lane in routes.json judges first; the Claude judge is the fallback."""
+
+    def test_the_alt_model_answers_when_it_returns_json(self):
+        import alt_model
+        with mock.patch.object(alt_model, "resolve", return_value="gpt-x-sol"), \
+                mock.patch.object(alt_model, "ask", return_value=('{"pass": true}', {})), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            for var in ("CHECK_VOICE_REPLY", "VOICE_CHECK_MODEL", "VOICE_CHECK_ALT"):
+                os.environ.pop(var, None)
+            self.assertEqual(check_voice.ask_model("Judge this."), '{"pass": true}')
+
+    def test_a_missing_or_failing_alt_model_falls_back_to_claude(self):
+        import alt_model
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "fake_claude.py"
+            fake.write_text("#!/usr/bin/env python3\nprint('{\"pass\": false, \"notes\": []}')\n")
+            fake.chmod(0o755)
+            with mock.patch.object(alt_model, "resolve", side_effect=RuntimeError("down")), \
+                    mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake)}):
+                for var in ("CHECK_VOICE_REPLY", "VOICE_CHECK_MODEL", "VOICE_CHECK_ALT", "VOICE_CHECK_CWD"):
+                    os.environ.pop(var, None)
+                self.assertIn("pass", check_voice.ask_model("Judge this."))
+
+    def test_pinning_a_model_skips_the_alt_lane(self):
+        with mock.patch.dict(os.environ, {"VOICE_CHECK_MODEL": "sonnet"}):
+            os.environ.pop("CHECK_VOICE_REPLY", None)
+            self.assertIsNone(check_voice._ask_alt_model("Judge this."))
 
 
 class PatternsOnlyCliAndHookStatusTests(unittest.TestCase):

@@ -406,9 +406,31 @@ def _lean_cwd() -> str:
     return path
 
 
+def _ask_alt_model(prompt: str) -> str | None:
+    """The voice-check lane in routes.json (a non-Claude family) judges first; None means use the Claude fallback.
+
+    Off when VOICE_CHECK_MODEL is set (the PM pinned a model) or VOICE_CHECK_ALT=0."""
+    if os.environ.get("VOICE_CHECK_MODEL") or os.environ.get("VOICE_CHECK_ALT") == "0":
+        return None
+    try:
+        import alt_model  # noqa: PLC0415
+
+        alt = alt_model.load_alt()
+        model = alt_model.resolve(alt_model.lane_family(alt, task="voice-check"), "gateway", alt)
+        if not model:
+            return None
+        text, _ = alt_model.ask(model, prompt, system="Answer the prompt. Reply with JSON only.", max_tokens=4000)
+        return text if text and "{" in text else None
+    except (Exception, SystemExit):  # any failure falls through to the Claude judge
+        return None
+
+
 def ask_model(prompt: str) -> str | None:
     if "CHECK_VOICE_REPLY" in os.environ:
         return os.environ.get("CHECK_VOICE_REPLY") or None
+    alt_reply = _ask_alt_model(prompt)
+    if alt_reply:
+        return alt_reply
     binary = _claude_bin()
     claude_failure = ""
     if binary:

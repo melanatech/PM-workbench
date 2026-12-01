@@ -44,6 +44,13 @@ Suggested set:
 | weekly-update-draft | Weekly, Thu 15:00 | `weekly-update-draft` (drafts for Friday review) |
 | okr-refresh | Weekly, Fri 7:15 | `okr-refresh` (needs an export; otherwise BLOCKED) |
 | monthly-review | 1st of the month, 8:50 | `monthly-review` |
+| usage-review | Weekly, Fri 16:40 | `usage-review` (Sonnet: how you use the workbench, where it goes wrong, cost and suggestions; writes `outputs/usage/<date>-review.md`. Installed with `--with-measurement`.) |
+
+**Editor insights reports feed the usage review.** It reads each editor's own report when one exists:
+
+- Claude Code: run `/insights` once a month. It writes `~/.claude/usage-data/report-*.html` and per-session judgments in `~/.claude/usage-data/facets/`. It uses your Claude session and cannot run headless, so the session notice reminds you when the newest report is more than 35 days old.
+- Codex: a monthly Codex session-insights job, if you set one up in Codex, writes `~/.codex/usage-data/session-insights/<YYYY-MM>/report.json` and `report.html`. The review copies the newest into `outputs/usage/` and uses its findings. The kit does not install that job; set it up in Codex.
+- Cursor has no insights report. The review reads Cursor agent transcripts directly.
 
 Pick minutes that are not :00 or :30 if exact time matters; the API is busiest then.
 

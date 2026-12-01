@@ -167,6 +167,22 @@ def log_fire(payload, event, delivered):
 REVIEW_DUE_DAYS = 9
 
 
+INSIGHTS_DUE_DAYS = 35
+
+
+def insights_overdue():
+    """One clause when Claude Code's /insights report is old; it needs the PM's session, so it cannot be scheduled."""
+    folder = os.path.join(os.path.expanduser("~"), ".claude", "usage-data")
+    try:
+        stamps = [os.path.getmtime(os.path.join(folder, n)) for n in os.listdir(folder) if n.startswith("report") and n.endswith(".html")]
+    except OSError:
+        stamps = []
+    if not stamps:
+        return "Run /insights once so the usage review has session judgments."
+    age = (now() - datetime.datetime.fromtimestamp(max(stamps))).days
+    return f"/insights is {age} days old; run it before the next usage review." if age > INSIGHTS_DUE_DAYS else ""
+
+
 def review_overdue():
     """One clause when the weekly usage review is late, so a stopped schedule shows up in every new chat."""
     folder = p("outputs", "usage")
@@ -196,7 +212,7 @@ def notice_line(state):
     else:
         label = f"Scheduled jobs since your last chat ({since.strftime('%b %d %H:%M')})"
     summary = summarize(since)
-    late = review_overdue()
+    late = " ".join(x for x in (review_overdue(), insights_overdue()) if x)
     tail = f" {late}" if late else ""
     if summary == "no scheduled runs since last chat":
         return "Scheduled jobs: no scheduled runs since last chat." + tail

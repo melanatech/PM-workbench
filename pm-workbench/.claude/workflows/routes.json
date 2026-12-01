@@ -31,17 +31,29 @@
     "capture": {
       "meeting-closeout": {
         "path": ".claude/workflows/meeting-closeout.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "outputs/daily/[^ ]*-meeting\\.md"
+        ]
       },
       "process-inbox": {
         "path": ".claude/workflows/process-inbox.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "intake_status\\.py",
+          "pull_clips\\.py",
+          "outputs/daily/[^ ]*process-inbox"
+        ]
       }
     },
     "brief": {
       "daily-brief": {
         "path": ".claude/workflows/daily-brief.md",
-        "model": "haiku"
+        "model": "haiku",
+        "evidence": [
+          "brief_digest\\.py",
+          "outputs/daily/[^ ]*daily-brief"
+        ]
       },
       "return-brief": {
         "path": ".claude/workflows/return-brief.md",
@@ -49,7 +61,10 @@
       },
       "meeting-prep": {
         "path": ".claude/workflows/meeting-prep.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "outputs/daily/[^ ]*-prep\\.md"
+        ]
       },
       "get-started": {
         "path": ".claude/workflows/get-started.md",
@@ -63,7 +78,11 @@
     "sync": {
       "jira-reconcile": {
         "path": ".claude/workflows/jira-reconcile.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "jira-reconcile\\.md",
+          "jira_snapshot"
+        ]
       },
       "ripple-check": {
         "path": ".claude/workflows/ripple-check.md",
@@ -75,7 +94,11 @@
       },
       "roadmap-update": {
         "path": ".claude/workflows/roadmap-update.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "roadmap-count-rule",
+          "confluence-roadmap-page"
+        ]
       },
       "rotate-registers": {
         "path": ".claude/workflows/rotate-registers.md",
@@ -89,7 +112,10 @@
       },
       "research-plan": {
         "path": ".claude/workflows/research-plan.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "screening-criteria"
+        ]
       },
       "research-package": {
         "path": ".claude/workflows/research-package.md",
@@ -97,7 +123,11 @@
       },
       "competitive-scan": {
         "path": ".claude/workflows/competitive-scan.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "state/competitive/",
+          "competitive-log\\.md"
+        ]
       },
       "learn-product-flow": {
         "path": ".claude/workflows/learn-product-flow.md",
@@ -105,7 +135,10 @@
       },
       "code-dive": {
         "path": ".claude/workflows/code-dive.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "repo_profile\\.py"
+        ]
       },
       "api-spike": {
         "path": ".claude/workflows/api-spike.md",
@@ -113,13 +146,19 @@
       },
       "explore-brief": {
         "path": ".claude/workflows/explore-brief.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "drafts/[^ ]*-product-brief\\.md"
+        ]
       }
     },
     "build": {
       "prd-package": {
         "path": ".claude/workflows/prd-package.md",
-        "model": "opus"
+        "model": "opus",
+        "evidence": [
+          "outputs/prds/"
+        ]
       },
       "prototype-build": {
         "path": ".claude/skills/prototype-build/SKILL.md",
@@ -131,7 +170,10 @@
       },
       "experiment-package": {
         "path": ".claude/workflows/experiment-package.md",
-        "model": "opus"
+        "model": "opus",
+        "evidence": [
+          "outputs/experiments/[^ ]*experiment-plan"
+        ]
       },
       "experiment-analyze": {
         "path": ".claude/workflows/experiment-analyze.md",
@@ -139,29 +181,51 @@
       },
       "launch-package": {
         "path": ".claude/workflows/launch-package.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "outputs/launches/"
+        ]
       }
     },
     "report": {
       "weekly-update": {
         "path": ".claude/workflows/weekly-update.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "outputs/weekly/[^ ]*weekly-update"
+        ]
       },
       "okr-refresh": {
         "path": ".claude/workflows/okr-refresh.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "okr-report",
+          "okr-history\\.csv"
+        ]
       },
       "strategy-refresh": {
         "path": ".claude/workflows/strategy-refresh.md",
-        "model": "opus"
+        "model": "opus",
+        "evidence": [
+          "outputs/strategy/"
+        ]
       },
       "roadmap-build": {
         "path": ".claude/workflows/roadmap-build.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "outputs/roadmap-grooming/[^ ]*PLAN"
+        ]
       },
       "workbench-health": {
         "path": ".claude/workflows/workbench-health.md",
-        "model": "sonnet"
+        "model": "sonnet",
+        "evidence": [
+          "workbench_health\\.py",
+          "usage_review_data\\.py",
+          "outputs/usage/[^ ]*-review\\.md",
+          "outputs/monthly/[^ ]*workbench-health"
+        ]
       },
       "monthly-review": {
         "path": ".claude/workflows/monthly-review.md",
@@ -172,5 +236,6 @@
         "model": "sonnet"
       }
     }
-  }
+  },
+  "_evidence_note": "evidence: regexes matched against the file paths a chat writes and the commands it runs. workbench_health.py counts a workflow as run in a chat when any matches, however the PM asked for it (typed command, plain words, or a direct script run)."
 }

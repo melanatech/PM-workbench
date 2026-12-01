@@ -129,6 +129,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "mcp__.*atlassian.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=$(command -v python3 || command -v python); \"$PY\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_set_values.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Task|Agent|mcp__.*atlassian.*",
         "hooks": [
           {
@@ -290,6 +300,15 @@
           {
             "type": "command",
             "command": "PY=$(command -v python3 || command -v python); \"$PY\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/turn_cost.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=$(command -v python3 || command -v python); \"$PY\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_done_claims.py\"",
             "timeout": 20
           }
         ]

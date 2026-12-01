@@ -36,6 +36,20 @@ Before the first tool call of a workflow step, list that step's reads. Batch the
 
 `daily-brief`, `weekly-update`, and `jira-reconcile` each open with their own gather list. Other workflows follow this rule even when they do not repeat the list.
 
+## 2c. Read and state scope before writing (Standard and Deep)
+
+A job that will write a brief, plan, roadmap, page, PRD, ticket set or several files starts with one short message, before any write:
+
+1. **Read:** the files, uploads, pages and code it read for this job, by name. Uploaded research and the PM's own examples come first, before any outside source. If the PM said a page or file is inaccessible, do not try it again.
+2. **Will change:** the files and the fields it will change (for Jira or Confluence: which items and which fields). Anything the PM set (a quarter, an owner, a date, a placement) is listed as "keep" unless the PM asked to change it.
+3. **Assumptions:** at most three, each one line, each with the source it came from or "none, guess".
+
+Then wait for the PM's OK. Fast runs and pure lookups skip this. A run that changes something not listed under "will change" has gone out of scope: stop and say so.
+
+## 2d. Checks have a budget
+
+Two review passes on a draft at most, then report the remaining notes instead of reviewing again (the review cap hook enforces this per file). When the PM says to stop checking and fix, make the fix and run one check at the end. A "done", "fixed", "pushed" or "processed" line in a reply names the check that shows it: the command and its result, the file read back, or the live record. If the check was not run, say "not verified".
+
 ## 3. Dispatch
 
 Call the Agent tool with `subagent_type: workflow-runner` and `model:` set to the model for that workflow in `routes.json`. The prompt must contain: the workflow name and its file path, the user's arguments verbatim, today's date, any answers I have already given, and the dispatch header from AGENTS.md when the work touches an existing artifact. Nothing else; the runner reads what it needs.

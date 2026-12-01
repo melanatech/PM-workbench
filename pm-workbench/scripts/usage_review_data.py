@@ -14,6 +14,8 @@ Sources, each labelled in the pack:
   - List-price cost by day and model from the transcripts (each API response counted once).
   - state/kit-changes.csv and the kit git log in the window: what changed, to line up against the friction.
   - The previous review in outputs/usage/ and its date, so the review can say what moved since.
+  - The newest Codex session-insights report (~/.codex/usage-data/session-insights/<YYYY-MM>/report.json) when one
+    exists: its summary, outcomes, friction and suggestions, plus a count of Codex sessions in this workspace.
 
   python3 scripts/usage_review_data.py --root ~/pm-live --since 2026-11-02 --out state/usage-review/2026-12-01-pack.md
 """
@@ -195,6 +197,72 @@ def kit_log(kit: Path | None, since: dt.datetime) -> list[str]:
     return [line for line in out.splitlines() if line.strip()]
 
 
+def codex_section(root: Path, home: Path, since: dt.datetime) -> list[str]:
+    """Codex runs its own monthly insights report; this brings its findings into the review and counts Codex sessions."""
+    reports = sorted((home / ".codex" / "usage-data" / "session-insights").glob("*/report.json"))
+    lines = ["## Codex", ""]
+    sessions, typed = 0, 0
+    for path in (home / ".codex" / "sessions").rglob("*.jsonl") if (home / ".codex" / "sessions").is_dir() else []:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                meta = (json.loads(fh.readline()).get("payload") or {})
+                if not str(meta.get("cwd", "")).startswith(str(root)) or (meta.get("timestamp") or "")[:10] < f"{since:%Y-%m-%d}":
+                    continue
+                sessions += 1
+                for line in fh:
+                    row = json.loads(line)
+                    pl = row.get("payload") or {}
+                    if row.get("type") == "response_item" and pl.get("role") == "user":
+                        text = " ".join(c.get("text", "") for c in pl.get("content") or [] if isinstance(c, dict)).strip()
+                        if text and not text.startswith(SKIP + ("<environment_context", "<user_instructions", "# AGENTS", "<permissions")):
+                            typed += 1
+                            break
+        except (OSError, ValueError):
+            continue
+    lines.append(f"- Codex sessions in this workspace: {sessions}; with a message you typed: {typed}. The rest are background "
+                 "jobs (session register, scheduled runs) routed to Codex.")
+    if not reports:
+        lines += ["- No Codex session-insights report found under ~/.codex/usage-data/session-insights/.", ""]
+        return lines
+    rep = reports[-1]
+    # Keep a copy in the workspace so the review can link it and the PM can open it from here.
+    stamp = rep.parent.name
+    for name, sub in (("report.html", "outputs/usage"), ("report.json", "state/usage-review")):
+        src = rep.parent / name
+        dst = root / sub / f"{stamp}-codex-insights{Path(name).suffix}"
+        try:
+            if src.exists() and (not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+        except OSError:
+            pass
+    try:
+        data = json.loads(rep.read_text())
+    except (OSError, ValueError):
+        return lines + [f"- Could not read {rep}.", ""]
+    meta, summ, ins = data.get("metadata") or {}, data.get("summary") or {}, data.get("insights") or {}
+    lines += [f"- Latest Codex insights report: {rep} (generated {str(meta.get('generatedAt', ''))[:10]}, "
+              f"{meta.get('threadCount', 0)} threads, covers {((meta.get('dateRange') or {}).get('start'))} to "
+              f"{((meta.get('dateRange') or {}).get('end'))}). It judges every Codex project, not only this workspace.",
+              f"- {summ.get('totalUserMessages', 0)} of your messages, {summ.get('totalToolCalls', 0)} tool calls, "
+              f"{summ.get('totalFailures', 0)} failures, {summ.get('totalActiveHours', 0)} active hours."]
+    glance = ins.get("at_a_glance") or {}
+    for key, label in (("whats_working", "Working"), ("whats_hindering", "Hindering"), ("quick_wins", "Quick wins")):
+        if glance.get(key):
+            lines.append(f"- {label}: {glance[key][:600]}")
+    for cat in (ins.get("friction_analysis") or {}).get("categories") or []:
+        lines.append(f"- Friction, {cat.get('category')}: {cat.get('description', '')[:300]}")
+    for f in data.get("facets") or []:
+        lines.append(f"- Thread \"{f.get('title', '')[:80]}\" ({f.get('cwd', '')}): {f.get('outcome')}; "
+                     f"unfinished: {(f.get('unfinished_work') or 'none')[:200]}")
+    sugg = ins.get("suggestions") or {}
+    for item in (sugg.get("agents_md_additions") or []) + (sugg.get("usage_patterns") or []):
+        lines.append(f"- Suggestion: {(item.get('addition') or item.get('title') or '')[:200]} "
+                     f"({(item.get('why') or item.get('suggestion') or '')[:160]})")
+    lines.append("")
+    return lines
+
+
 def money(x: float) -> str:
     return f"${x:,.0f}" if x >= 10 else f"${x:,.2f}"
 
@@ -286,6 +354,8 @@ def build(root: Path, home: Path, since: dt.datetime, kit: Path | None, until: d
     if not recent and not kit_log(kit, since):
         lines.append("- None recorded. state/kit-changes.csv has no rows in the window and no kit git log was found.")
     lines.append("")
+
+    lines += codex_section(root, home, since)
 
     previous = sorted((root / "outputs" / "usage").glob("*-review.md")) + sorted((root / "outputs" / "usage").glob("*-story.md"))
     lines += ["## Previous review", "",

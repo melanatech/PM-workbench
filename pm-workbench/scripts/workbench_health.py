@@ -60,28 +60,70 @@ if os.path.exists('logs/run-log.csv'):
 # file, invoked its skill, or dispatched workflow-runner with its path. One chat counts once per workflow.
 seen_in_chat = collections.Counter(); chat_last = {}
 _proj = os.path.join(os.path.expanduser('~'), '.claude', 'projects', '-' + root.strip(os.sep).replace(os.sep, '-'))
+# Evidence per workflow from routes.json: the scripts it runs and the files it writes. A chat ran a workflow when it
+# read the workflow's file, invoked its skill, dispatched the runner with its path, or matched its evidence. So a run
+# counts however the PM asked for it. Headless chats (scheduled jobs) are left to the run log.
+_evidence = {}
+for _c, _ws in _clusters.items():
+    for _w, _e in _ws.items():
+        pats = [re.compile(p) for p in (_e.get('evidence') or [])]
+        _evidence[f"{_c}:{_w}"] = pats
 for path in glob.glob(os.path.join(_proj, '*.jsonl')):
-    hit, when = set(), ''
+    hit, when, interactive, kit_edits, strong = set(), '', False, False, set()
     try:
         for line in open(path, encoding='utf-8', errors='replace'):
-            if '"tool_use"' not in line:
+            if '"tool_use"' not in line and ('"entrypoint"' not in line or interactive):
                 continue
             try:
                 ev = json.loads(line)
             except ValueError:
                 continue
+            if not interactive and ev.get('type') == 'user' and ev.get('entrypoint') in ('claude-vscode', 'cli'):
+                interactive = True
             for b in ((ev.get('message') or {}).get('content') or []):
                 if not (isinstance(b, dict) and b.get('type') == 'tool_use'):
                     continue
                 i = b.get('input') or {}
-                text = ' '.join(str(i.get(k, '')) for k in ('file_path', 'skill', 'prompt'))
+                text = ' '.join(str(i.get(k, '')) for k in ('file_path', 'skill', 'prompt', 'command'))
+                found = set()
+                # Reading a workflow file counts only through the Read tool; a chat that edits or greps workflow files
+                # is maintaining the kit, not running the workflow.
+                read_target = str(i.get('file_path', '')) if b.get('name') == 'Read' else ''
+                runner = str(i.get('prompt', '')) if b.get('name') in ('Agent', 'Task') and i.get('subagent_type') == 'workflow-runner' else ''
                 for w, full in _short.items():
-                    if f"workflows/{w}.md" in text or i.get('skill') == w:
-                        hit.add(full); when = max(when, ev.get('timestamp', ''))
+                    if read_target.endswith(f"workflows/{w}.md") or f"workflows/{w}.md" in runner or i.get('skill') == w:
+                        found.add(full)
+                # Evidence is a file the chat wrote, or a script the chat ran as its command. A Bash command that only
+                # mentions a path (grep, a heredoc that edits the kit) is not the workflow's work.
+                target = ''
+                if b.get('name') in ('Write', 'Edit'):
+                    target = str(i.get('file_path', ''))
+                elif b.get('name') == 'Bash':
+                    cmd = str(i.get('command', '')).strip()
+                    first = re.sub(r'^(cd [^;&]+[;&]+\s*)+', '', cmd).split('\n')[0]
+                    if re.match(r'(python3?|bash|sh)\s+(-I\s+)?scripts/\S+\.(py|sh)\b', first):
+                        target = first.split('|')[0][:300]
+                if target:
+                    for full, pats in _evidence.items():
+                        if any(p.search(target) for p in pats):
+                            found.add(full)
+                            if target.startswith(('/', 'outputs', 'drafts', 'state')) and b.get('name') in ('Write', 'Edit') \
+                                    and '/outputs/' in '/' + target.lstrip('/') or target.startswith('outputs/'):
+                                strong.add(full)  # writing the workflow's own output is a run, even in a kit chat
                 if i.get('skill') in ('todo', 'quick-close'):
-                    hit.add(i['skill']); when = max(when, ev.get('timestamp', ''))
+                    found.add(i['skill'])
+                if b.get('name') in ('Write', 'Edit') and re.search(r'/\.claude/(workflows|hooks|agents)/|/scripts/[^/]+\.py$', str(i.get('file_path', ''))):
+                    kit_edits = True
+                if runner or i.get('skill'):
+                    strong |= found
+                if found:
+                    hit |= found; when = max(when, ev.get('timestamp', ''))
     except OSError:
         continue
+    if not interactive:
+        continue
+    if kit_edits:
+        hit = {w for w in hit if w in strong}  # a kit-maintenance chat counts only runs it actually dispatched or invoked
     for w in hit:
         seen_in_chat[w] += 1; chat_last[w] = max(chat_last.get(w, ''), when)
 
@@ -109,14 +151,14 @@ for w, patterns in OUTPUT_GLOBS.items():
 
 print("# Workbench health —", now.strftime('%Y-%m-%d'))
 print(f"\n## Runs logged: {sum(runs.values())}  (since {min(last.values()) if last else 'n/a'})")
-print("\nThree sources, each counted separately: the run log (a /command, the router's marker, or a scheduled job), "
-      "chats that ran the workflow in plain language (from Claude Code transcripts; they are kept 30 days), and "
-      "output files the workflow writes. A workflow is used if any of the three is above zero.")
+print("\nThree sources, each counted separately: the run log (typed commands and scheduled jobs), chats that did the "
+      "workflow's work however it was asked (its file, skill, scripts or outputs, from Claude Code transcripts kept 30 "
+      "days), and output files the workflow writes. A workflow is used if any of the three is above zero.")
 print("A dash under output files means the workflow saves no file of its own (meeting prep answers in chat), so a "
       "run older than the transcripts cannot be seen. Claude Code transcripts on this machine go back to "
       + (min((datetime.datetime.fromtimestamp(os.path.getmtime(p)) for p in glob.glob(os.path.join(_proj, '*.jsonl'))),
              default=now).strftime('%Y-%m-%d')) + ".")
-print("\n| workflow | run log | plain-language chats | output files | last seen |")
+print("\n| workflow | run log | chats that ran it | output files | last seen |")
 print("|---|---|---|---|---|")
 for c in cmds:
     stamps = [x for x in (last.get(c, ''), chat_last.get(c, ''), out_last.get(c, '')) if x]

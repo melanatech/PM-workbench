@@ -7,6 +7,23 @@
     "haiku": "claude-4.5-haiku-thinking",
     "inherit": "inherit"
   },
+  "_alt_models_note": "Non-Claude models for the editors that can pick them (Cursor, Codex). Claude Code stays Claude-only: its subagent model must be an Anthropic alias, and the enforce_model_routing hook blocks anything else. 'creative' is the lane for drafting and rewriting where a different model's voice may read better; no workflow is assigned to it until the PM picks them. 'verified' says how each id was checked on 2026-12-01.",
+  "alt_models": {
+    "cursor": {
+      "cheap": "gpt-5.6-luna-high",
+      "mid": "gpt-5.6-terra-medium",
+      "high": "gpt-5.6-sol-high",
+      "creative": "gpt-5.6-sol-high",
+      "verified": "listed by `agent --list-models`; not run"
+    },
+    "codex": {
+      "cheap": "gpt-6-luna",
+      "mid": "gpt-6.1-terra",
+      "high": "gpt-6.2-sol",
+      "creative": "gpt-6.2-sol",
+      "verified": "gpt-6-luna, gpt-6.1-terra and gpt-6.2-sol answered a tool call through the gateway Messages endpoint; Codex itself uses the Responses endpoint, tested only for gpt-6.1-sol (its current default); gpt-6.2-astra exists on the gateway and was not called"
+    }
+  },
   "clusters": {
     "capture": {
       "meeting-closeout": {

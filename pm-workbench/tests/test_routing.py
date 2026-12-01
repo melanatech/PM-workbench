@@ -631,3 +631,19 @@ class RoadmapAndStrategyFromScratchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AltModelsTests(unittest.TestCase):
+    """Non-Claude models are mapped for the editors that can pick them, never for Claude Code."""
+
+    def test_each_editor_maps_every_lane_to_a_nonempty_id(self):
+        alt = json.loads((WORKBENCH / ".claude" / "workflows" / "routes.json").read_text(encoding="utf-8"))["alt_models"]
+        self.assertEqual(set(alt), {"cursor", "codex"})
+        for editor, lanes in alt.items():
+            for lane in ("cheap", "mid", "high", "creative", "verified"):
+                self.assertTrue(str(lanes.get(lane, "")).strip(), f"{editor}.{lane} is empty")
+
+    def test_claude_agents_never_name_a_non_claude_model(self):
+        for path in (WORKBENCH / ".claude" / "agents").glob("*.md"):
+            model = frontmatter(path).get("model", "")
+            self.assertIn(model, {"opus", "sonnet", "haiku", "inherit", ""}, f"{path.name}: model {model!r}")

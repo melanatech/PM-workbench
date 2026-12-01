@@ -43,10 +43,12 @@ class Routes(unittest.TestCase):
         alt = alt_model.load_alt()
         self.assertTrue(all(f.isalpha() for f in alt["lanes"].values()))
 
-    def test_every_requested_task_has_a_lane(self):
+    def test_the_cheapest_tier_does_the_check_and_the_top_tier_is_never_a_default(self):
         alt = alt_model.load_alt()
-        for task in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan", "voice-check", "brainstorm"):
-            self.assertEqual(alt_model.lane_family(alt, task=task), alt["lanes"]["creative"])
+        self.assertEqual(alt_model.lane_family(alt, task="voice-check"), "luna")
+        for task in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan", "brainstorm"):
+            self.assertEqual(alt_model.lane_family(alt, task=task), "terra")
+        self.assertNotIn(alt["lanes"]["top"], {alt["lanes"][lane] for lane in alt["task_lanes"].values()})
 
     def test_an_unknown_task_or_lane_stops_with_a_message(self):
         alt = alt_model.load_alt()
@@ -54,6 +56,35 @@ class Routes(unittest.TestCase):
             alt_model.lane_family(alt, task="no-such-task")
         with self.assertRaises(SystemExit):
             alt_model.lane_family(alt, lane="no-such-lane")
+
+
+class SyncCodex(unittest.TestCase):
+    CONFIG = 'approval_policy = "never"\nmodel = "gpt-6.1-sol"\nmodel_provider = "gocode"\n\n[model_providers.gocode]\nname = "GoCode"\nmodel = "keep-me"\n'
+
+    def run_sync(self, text, ids, dry=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.toml"
+            cfg.write_text(text)
+            change = alt_model.sync_codex(cfg, alt_model.load_alt(), ids, dry)
+            return change, cfg.read_text(), (Path(tmp) / "config.toml.bak-model").exists()
+
+    def test_only_the_top_level_model_line_changes_and_a_backup_is_kept(self):
+        change, text, backed_up = self.run_sync(self.CONFIG, GATEWAY)
+        self.assertEqual(change, ("gpt-6.1-sol", "gpt-6.2-sol"))
+        self.assertIn('model = "gpt-6.2-sol"', text)
+        self.assertIn('model = "keep-me"', text)
+        self.assertTrue(backed_up)
+
+    def test_dry_run_and_already_current_write_nothing(self):
+        change, text, backed_up = self.run_sync(self.CONFIG, GATEWAY, dry=True)
+        self.assertEqual(text, self.CONFIG)
+        self.assertFalse(backed_up)
+        change, _, _ = self.run_sync(self.CONFIG.replace("6.1-sol", "6.2-sol"), GATEWAY)
+        self.assertIsNone(change)
+
+    def test_an_unlisted_family_leaves_the_config_alone(self):
+        with self.assertRaises(SystemExit):
+            self.run_sync(self.CONFIG, ["gpt-6.2-terra"])
 
 
 class Cli(unittest.TestCase):

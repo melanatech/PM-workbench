@@ -643,7 +643,7 @@ class AltModelsTests(unittest.TestCase):
         alt = self.alt()
         for lane, family in alt["lanes"].items():
             self.assertRegex(family, r"^[a-z]+$", f"{lane}: {family!r} must be a family name with no digits")
-        self.assertEqual({alt["lanes"][k] for k in ("cheap", "mid", "high", "top")}, {"luna", "terra", "sol", "astra"})
+        self.assertEqual(alt["lanes"], {"cheap": "luna", "mid": "terra", "high": "sol", "top": "astra"})
 
     def test_every_task_points_at_a_real_lane(self):
         alt = self.alt()

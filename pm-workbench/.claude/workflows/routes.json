@@ -7,25 +7,25 @@
     "haiku": "claude-4.5-haiku-thinking",
     "inherit": "inherit"
   },
-  "_alt_models_note": "Non-Claude models, named by FAMILY, never by version. scripts/alt_model.py resolves a family to the newest id the gateway or Cursor lists, so a new release is picked up and an old one is never named. Families: luna = cheap, terra = mid, sol = high, astra = top. task_lanes says which kinds of work go to which lane. Claude Code subagents stay Claude-only (the routing hook blocks anything else); Claude Code and Cursor reach these models by calling `python3 scripts/alt_model.py ask --task <task> --prompt-file <file>`. Codex's own model is set in its config, not here.",
+  "_alt_models_note": "Non-Claude models, named by FAMILY, never by version. scripts/alt_model.py resolves a family to the newest id the gateway or Cursor lists. Families by tier: luna = cheap, terra = mid, sol = high, astra = top (priced above Opus; use only when the PM asks for it by name). task_lanes picks the cheapest tier that does the job: a rubric check is cheap, drafting is mid. Raise a task a tier only after a side-by-side on that task. Claude Code subagents stay Claude-only (the routing hook blocks anything else); Claude Code and Cursor reach these models through `python3 scripts/alt_model.py ask --task <task> --prompt-file <file>`. Codex's default family is codex_family; `alt_model.py sync-codex` writes its newest id.",
   "alt_models": {
     "provider": "gpt",
     "lanes": {
       "cheap": "luna",
       "mid": "terra",
       "high": "sol",
-      "top": "astra",
-      "creative": "astra"
+      "top": "astra"
     },
     "cursor_effort_default": "high",
     "task_lanes": {
-      "generic-writing": "creative",
-      "human-facing-draft": "creative",
-      "external-review-draft": "creative",
-      "prototype-design-plan": "creative",
-      "voice-check": "creative",
-      "brainstorm": "creative"
-    }
+      "voice-check": "cheap",
+      "generic-writing": "mid",
+      "human-facing-draft": "mid",
+      "external-review-draft": "mid",
+      "prototype-design-plan": "mid",
+      "brainstorm": "mid"
+    },
+    "codex_family": "sol"
   },
   "clusters": {
     "capture": {

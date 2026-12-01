@@ -1,0 +1,9 @@
+{
+  "description": "Settled facts a script can catch (reference/context/settled-facts.md). scripts/output_kinds.py checks every draft whose output kind has product_rules; a hit blocks until the line is fixed. 'unless' exempts a line that cites the rule; 'case_sensitive' turns off ignore-case.",
+  "rules": [
+    {"id": "example-two-terms",
+     "pattern": "\\bexport\\w*\\b[^.\\n]{0,40}\\bPDF\\b",
+     "unless": "\\bdownload\\w*\\b[^.\\n]{0,40}\\bPDF\\b",
+     "message": "Example: Export makes a CSV and Download makes a PDF. Never merge them."}
+  ]
+}

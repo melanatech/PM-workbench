@@ -1,12 +1,16 @@
 ---
-description: Experiment design with adversarial review gate
+description: Experiment plan that leads with learning, plus the platform setup sheet
 model: opus
 argument-hint: [what we want to test / opportunity id]
 ---
 
-Execution mode: **standard** (fast=0 reviewers, standard=1–2, deep=full panel — see CLAUDE.md). Override inline if I say so.
+Execution mode: **standard** (fast=0 reviewers, standard=1 reviewer, deep=full panel — see CLAUDE.md). Override inline if I say so.
 
-**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"` before triage/design. Reuse prior experiment designs or related discovery hits; do not blank-slate when the index already covers the opportunity.
+Experiment package for: $ARGUMENTS
+
+**Step 0 — read before designing.**
+- `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`. Reuse prior experiment designs, briefs, PRDs and discovery on the opportunity; do not blank-slate.
+- Read in full the experimentation platform's docs and the plan template named in `reference/context/workflow-notes.md` § experiment-package (when the workspace has them), and the feature's brief or PRD and roadmap idea. The platform docs say what the platform already does; the plan uses those settings instead of doing the work by hand.
 
 ## Uncertainty triage — run this BEFORE designing anything
 
@@ -19,27 +23,48 @@ cases need the five-reviewer panel. Classify first:
    job retry") → this is a *QA / monitoring plan*, not an experiment. Produce a
    short verification checklist. Stop.
 3. **Low-risk directional test** (small, reversible, no major commitment rides on
-   it) → *lightweight* review: one reviewer sanity-checks the design. No panel.
+   it) → *one reviewer*: `causal-reviewer`, or the one whose lens fits the main risk. No panel.
 4. **High-stakes causal decision** (a real, hard-to-reverse bet depends on the
-   result) → *full adversarial panel* (the five reviewers).
+   result) → *full panel* (the five reviewers).
 
-Only case 4 earns the panel. State which case this is and why before proceeding.
-The design-stage sample-size math is still appropriate in cases 3–4; official
-outcomes still come only from the experiment platform / approved analysis.
+Only case 4 earns the panel. State which case this is and why in one line.
 
+## The plan leads with learning
 
-Experiment package for: $ARGUMENTS
+**Required input.** A described treatment (what changes for whom), not only an outcome wish. If the treatment isn't stated, ask before designing anything.
 
-**Refuse to produce a polished proposal if foundations are missing.** Required first: the decision this experiment informs (with the decision for EACH possible result — including null), supporting evidence (evidence_ids), and a baseline (from `state/okr-history.csv`; if none, stop and say what baseline pull is needed).
+Write in this order, in plain words:
+1. **Hypothesis**, in the org sentence format when the template gives one.
+2. **What we learn**: the question the result answers, and what we would believe afterwards whichever way it comes out.
+3. **Decision for each result**: Win, Inconclusive, Loss or guardrail breach, each with its decision and what changes on the roadmap.
+4. **Decision metric and guardrails**: one decision metric, with its unit, numerator, denominator and window; up to the platform's guardrail limit. A metric with no definition computable today is not in the plan.
+5. **Who is in it and what they see**: assignment unit, who counts (trigger or eligibility), control, treatment, what stays the same in both arms, and how overlapping changes on the same surface are handled (end before launch, run in both arms, or balanced by randomization).
+6. **Split and duration**, from the platform's duration calculator.
 
-**Design:** hypothesis; eligibility; treatment/control; assignment unit; primary metric (per its `reference/metric-definitions/` contract); guardrails; minimum meaningful effect; sample-size scenarios (show the math — compute honestly, this is design-stage arithmetic, not official reporting); duration; instrumentation requirements; stopping rules; segment cuts; novelty/seasonality/contamination risks. Platform constraints (from `reference/templates/experiment-plan-template.md` and `reference/context/workflow-notes.md` § experiment-package, when the workspace has them): pick a test type the platform supports; respect its limits on decision and guardrail metrics; a metric with params may need a saved custom metric first; for lagging metrics the platform does not track, name where they are measured and the significance method; state one-sided or two-sided per decision metric (when two org guides disagree, report the conflict, do not pick silently). Name who was consulted (platform intake, review board, office hours) or mark it `[NEEDS INPUT]`. Before locking metrics/power, skim `reference/methodology/experimentation/` (sample size, cohorts, guardrails, peeking, pitfalls). Post-ship measurement of a release uses `/report ship-signal` (verdicts `MOVED`/`FLAT`/`INCONCLUSIVE`/`DATA GAP`) — do not reinvent that loop here.
+Gaps and constraints come after, and stay short. Use `[NEEDS INPUT: … — who can answer]` only for a fact that would change the recommendation; a fact that only fills a portal field stays a placeholder on the setup sheet.
 
-**Adversarial review — dispatch to five subagents in parallel** (`causal-reviewer`, `instrumentation-reviewer`, `ux-harm-reviewer`, `business-value-reviewer`, `ops-feasibility-reviewer` in `.claude/agents/`), each given only the design, not each other's opinions or who wrote it — that isolation is what keeps the review honest. Collect all five verdicts.
+**The platform does the platform work.** Assignment, sample ratio checks, scorecards and significance are platform settings (test type, scorecard, decision and guardrail metrics, alpha, duration calculation). Specify them as settings; do not hand-compute them. A metric the platform cannot track (for example a lagging revenue metric) is informative unless the decision needs it; then name where it is measured and the significance method. When two org guides disagree on a setting, report the conflict; do not pick silently.
 
-Label the panel verdicts "AI pre-review — not validated by stakeholders." If any FAIL: the experiment isn't ready. Show me the design plus which reviewer(s) failed it and why, and stop there — don't revise-and-resubmit automatically, since seeing what a real reviewer would push back on is the point.
+**Simplest test first.** One decision metric, one treatment, the platform's standard A/B test type. A complex design (several arms, several hypotheses, pre-post, power scenarios by hand) only when I ask for it or the simple one cannot answer the question; say which. Methodology notes are in `reference/methodology/experimentation/`.
 
-If all PASS (with or without conditions): proceed to the final experiment card (shape: `reference/templates/experiment-plan-template.md`, all fifteen sections; section 15 is the portal configuration sheet) + pre-launch checklist + analysis template (written BEFORE results exist, so success criteria can't drift) → `outputs/experiments/[name]/`. Update `registers/initiatives.csv`: stage=experiment, experiment_path, last_updated — linking to the same row as the PRD/prototype if one exists for this feature. Facts only I or engineering can supply (app label, SDK bucketing type, traffic type and bucketing id, owner usernames, experiment ticket key, scorecard template) stay `[NEEDS INPUT: …]`; never guess them. Creating or saving anything in the experimentation platform's portal is a Tier 3 write: if browser access works, pre-fill from section 15 in the Test environment with my approval and stop before Save, leave traffic allocation at 0%, and never start Prod. After an approved write, re-read the portal and verify against section 15. Use the same sheet if there is no browser access: hand it over for manual entry.
+## Review
 
-**Monitoring.** The design names health metrics, guardrails, exposure balance (sample ratio), novelty decay, support volume, a qualitative replay sample, and the decision rule. Sources stay placeholders until a live monitoring-sources file maps them. Official outcomes still come only from the experiment platform.
+Dispatch reviewers by name: in Cursor, the Task tool with `subagent_type` set to the agent name (the `.cursor/agents/` mirror pins each reviewer's model); in Claude Code, the agents in `.claude/agents/`. Each sees only the design, not each other's opinions or who wrote it.
 
-**Required input.** A hypothesis needs a described treatment (what actually changes for whom), not just an outcome wish. If the treatment isn't stated, ask before designing anything.
+- Case 3: one reviewer.
+- Case 4: all five in parallel (`causal-reviewer`, `instrumentation-reviewer`, `ux-harm-reviewer`, `business-value-reviewer`, `ops-feasibility-reviewer`).
+
+Label verdicts "AI pre-review — not validated by stakeholders." If any FAIL, the plan isn't ready: show the plan with the failing reviewer and why, and stop. Don't revise and resubmit automatically. PASS WITH CONDITIONS: fold each condition into the plan or list it under open inputs.
+
+## Output
+
+Two parts in `outputs/experiments/[name]/`, shaped by the workspace's plan template (`reference/templates/experiment-plan-template.md` when present):
+
+1. **One-page plan summary** (`experiment-plan.md`): the six items above, triage and review, links, open inputs.
+2. **Platform setup sheet** (`<platform>-setup.md`, or the template's named file): every portal field ready to enter, the events the metrics need, launch and ramp steps, and pre-launch verification. Values come from the summary; the sheet adds no new numbers.
+
+Anything else goes in the template's appendix, only when needed. Update `registers/initiatives.csv`: stage=experiment, experiment_path, last_updated, on the same row as the PRD or prototype if one exists.
+
+Facts only I or engineering can supply (app label, bucketing type, traffic type and bucketing id, owner usernames, experiment ticket key, scorecard template) stay `[NEEDS INPUT: …]`; never guess them. Creating or saving anything in the platform's portal is a Tier 3 write: with browser access and my approval, pre-fill from the setup sheet in the Test environment, stop before Save, leave traffic allocation at 0%, and never start Prod. After an approved write, re-read the portal and check it against the sheet. Without browser access, hand the sheet over for manual entry.
+
+Post-ship measurement of a release uses `/report ship-signal` (verdicts `MOVED`/`FLAT`/`INCONCLUSIVE`/`DATA GAP`); results of a run use `/build experiment-analyze`. Do not reinvent either here.

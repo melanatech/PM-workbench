@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """PreToolUse on Write|Edit: judge a team-facing draft before it is saved.
 
-The judgment is semantic (scripts/check_voice.py). A failing draft is refused.
-If the judge cannot run, the hook warns and allows the write.
+Runs the full voice check (model judge), not --patterns-only. A failing draft
+is refused. If the judge cannot run, the hook warns (``voice judge did not
+run`` / not a voice pass) and allows the write unless pattern hits fail.
 """
 from __future__ import annotations
 

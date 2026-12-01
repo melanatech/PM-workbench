@@ -32,3 +32,9 @@ Sound like a person on the team talking. Specific, spoken, worth reading.
 - The language ban still applies on a share copy: no workbench ids (INIT, RISK, COM, TODO, DEC), no pm-brain, no register names, no `outputs/` paths, and no section that narrates the evidence process.
 
 When drafting or rewriting a team-facing artifact, put this section into the writing instructions. The edit constraint is the Write gate in `reference/context/pm-brain.md`. Numbered artifacts also follow `.claude/workflows/_protocol.md` Publish. Voice check: `.claude/workflows/_protocol.md` § Voice check.
+
+## Product names
+
+Product or program names the voice check must not flag as filler words. One per bullet, matched with exact case, so the plain word is still flagged.
+
+- [NEEDS INPUT: a product name that is also a filler word]

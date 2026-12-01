@@ -68,6 +68,23 @@ class SettingsMcpAllowTests(unittest.TestCase):
                 for rule in REQUIRED_MCP_ALLOWS:
                     self.assertIn(rule, allow, msg=name)
 
+    def test_server_wildcards_still_ask_before_writes(self):
+        import importlib.util
+        for name in PROFILES:
+            pre = (load(KIT / name).get("hooks") or {}).get("PreToolUse") or []
+            with self.subTest(profile=name):
+                self.assertTrue(any("ask_before_external_write.py" in h.get("command", "")
+                                    for e in pre for h in e.get("hooks", [])))
+        spec = importlib.util.spec_from_file_location("abew", KIT / "hooks" / "ask_before_external_write.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for tool in ("mcp__plugin_atlassian_atlassian__createJiraIssue", "mcp__plugin_atlassian_atlassian__executeWrite",
+                     "mcp__plugin_atlassian_atlassian__addOrEditJiraIssueComment", "mcp__slack__send_message"):
+            self.assertTrue(mod.is_write(tool), tool)
+        for tool in ("mcp__plugin_atlassian_atlassian__getJiraIssue", "mcp__plugin_atlassian_atlassian__searchConfluence",
+                     "mcp__slack__search_messages", "Write"):
+            self.assertFalse(mod.is_write(tool), tool)
+
     def test_user_settings_reject_invalid_mcp_star_when_present(self):
         home = Path.home() / ".claude" / "settings.json"
         if not home.is_file():

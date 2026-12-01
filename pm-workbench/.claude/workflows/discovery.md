@@ -7,7 +7,7 @@ Execution mode: **fast** (fast=0 reviewers, standard=1–2, deep=full panel — 
 
 Request: $ARGUMENTS
 
-**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`. Reuse indexed discovery/evidence analyses before re-reading all sources blank-slate. Index new durable findings via `analysis_index.py append` (`kind=discovery`).
+**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`. Reuse indexed discovery/evidence analyses before re-reading all sources blank-slate. Index new durable findings via `analysis_index.py append` (`kind=discovery`). Preflight also lists uploaded files and research from `state/research-catalog.csv`: read each hit's description and add the relevant ones to the source set. Before saying a topic has no evidence, run `python3 scripts/research_catalog.py search --root <live> --query "…"` with the question's own words (Workspace search rule, `_operator-rules.md`).
 
 This is a continuous-discovery tool, not a one-shot report. Discovery is the ongoing work of deciding what to build, grounded in evidence — so this command has four modes, inferred from what I ask (or I can say which):
 

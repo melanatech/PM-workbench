@@ -20,22 +20,22 @@ Freeform lookup — **not** a slash workflow. Enforce CLAUDE.md rules 25–26. P
    - Verification / "how did you check?" / baseline "today" → SOURCE-POLICY claim-type ladder; chain to a capture or `repos/…@commit` / locale file. Never stop at "the brief says."
    - A named surface → `reference/context/workspace-aliases.md` first, then preflight. Ask if still ambiguous.
 3. Operational matches (process-inbox, jira-reconcile, explore-brief, and the rest of `_plain-language.md`) still run the workflow — do not improvise a lighter peek.
-4. Use digests, archive, or raw files only to fill gaps or quote wording.
+4. Registers are an index: use a row to find its source, then cite the source file, not the row. When a register row is older than the source it summarizes (preflight prints `STALE`), say so in one line and answer from the source. Registers stay first only for to-do and commitment questions.
 5. Reply with the answer **plus** a one-line coverage note when the source set is non-obvious.
 
-**Forbidden:** leading with `find` on `archive/`; one meeting file as the whole answer; citing only `drafts/` or `prototypes/` as evidence for product facts; blank-slate re-investigation when a dated hit exists; waiting for the PM to push back before checking the index.
+**Forbidden:** a raw `find` on `archive/` instead of preflight (preflight indexes `archive/` and `reference/`); answering from a register row when its source is on hand; one meeting file as the whole answer; citing only `drafts/` or `prototypes/` as evidence for product facts; blank-slate re-investigation when a dated hit exists; waiting for the PM to push back before checking the index.
 
 ## Rule 25 — authority-first lookups
 
-Pick the authoritative surface for the question type, read it first, then secondary sources only to fill gaps or quote wording. One coverage line when the set is non-obvious. Do not lead with `find` on raw archive or a single convenient file.
+Pick the authoritative surface for the question type, read it first, then secondary sources only to fill gaps or quote wording. **Default order for "what do we know about X"** (any question not listed below): uploaded material (`reference/`, `archive/documents/`, and processed inbox files under `archive/`), then previous outputs on the topic (`outputs/`, newest first), then the links on those files (tracker, wiki), then registers last, as an index only. `context_preflight.py` returns hits in that order, dated, newest first. One coverage line when the set is non-obvious. Do not lead with `find` on raw archive or a single convenient file.
 
 | Question type | Authoritative surface first | Then (only if needed) |
 |---|---|---|
 | Promises / due / "didn't I commit" / meeting action items | `registers/commitments.csv` (open/overdue; filter owner/due/topic); for work I still owe, also open `TODO-` rows with `links` containing that `COM-` (`origin=commitment`) | digests → specific meeting files |
 | My action list / TODO-nnn | `registers/todos.csv` via `scripts/todo_register.py` | digests / source links on the row |
-| What did we decide | `python3 scripts/register_view.py active decisions` (why it changed: `history decisions --id DEC-nnn`) | digests → transcript for exact wording |
-| Initiative / feature status and links | `registers/initiatives.csv` | linked PRD/outputs; the tracker if delivery dates are disputed |
-| Risks | `registers/risks.csv` | digests |
+| What did we decide | The source a decision row cites (transcript, doc, output), found via preflight or `python3 scripts/register_view.py active decisions` as the index (why it changed: `history decisions --id DEC-nnn`) | Cite the source file and line; the DEC id rides along |
+| Initiative / feature status and links | The tracker for status; the linked PRD and outputs, newest first, for scope | `registers/initiatives.csv` as the index of those links |
+| Risks | The source the risk row cites, and newer outputs on it | `registers/risks.csv` as the index |
 | Metric value / trend | `state/okr-history.csv` (+ metric YAML if present) | dashboard or deck only to refresh or resolve a conflict |
 | PRD / current scope | initiative row → `outputs/prds/…` | prototype, tracker — report conflicts (rule 8) |
 | "Inbox empty?" / what's waiting | `scripts/intake_status.py` / process-inbox Step 0 | never a bare `inbox/` peek |
@@ -44,9 +44,12 @@ Pick the authoritative surface for the question type, read it first, then second
 | Prior analysis / instrumentation / events / code findings | `python3 scripts/context_preflight.py --topic "…"` (`state/analysis-index.csv` + outputs/learning) | `repos/` only when the recommendation is `investigate` / `reuse_and_refresh` or `--allow-repos` |
 | Verification / "how did you check?" / baseline "today" | SOURCE-POLICY claim-type ladder → primary source (capture, repo@commit, locale file) | Never stop at a draft, brief, or prototype citation |
 | Named surface / any PM-named artifact | `reference/context/workspace-aliases.md` first, then `context_preflight --topic "…"` | Glob/search; **ask** if still ambiguous. Do not guess the nearest-sounding file (for example glossary for a metric workbook). |
+| Uploaded files, research, "what do we have on X", "did I upload …" | `python3 scripts/research_catalog.py search --query "…"` (related terms, full text, PDF sidecars) | `context_preflight` lists the same catalog hits; a grep is a second pass, never the only one |
 | Company or area acronyms | `reference/context/glossary.md` | — |
 
 **Name resolution:** if a phrase names a surface and the path is unclear, read `workspace-aliases.md`, then Glob/Grep/`context_preflight`. Do not map an unfamiliar name onto the nearest file.
+
+**Worked example (what do we know about X):** `context_preflight --topic "X"` → read the uploaded doc hits (for example a platform guide under `reference/`) → the newest outputs on X → their tracker or wiki links → register rows last, only to find a source the scan missed. Cite the doc or output.
 
 **Worked example (commitments):** do not start in `archive/meetings/`. Order: `commitments.csv` → `todos.csv` → active decisions (`register_view.py active decisions`) if relevant → recent `outputs/daily/` digests → a specific meeting file only to fill a gap or verify wording.
 

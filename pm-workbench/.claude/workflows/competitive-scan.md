@@ -9,7 +9,7 @@ Context dependencies: soft: current-priorities | hard: none
 
 Scan: $ARGUMENTS (default: all of `reference/competitive-watchlist.md` — competitor, product areas, optional seed URLs, last-reviewed date).
 
-**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "competitive $ARGUMENTS"`. Reuse recent competitive captures when recommendation is `reuse`; refresh on staleness. Index new captures (`kind=competitive`).
+**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "competitive $ARGUMENTS"`. Reuse recent competitive captures when recommendation is `reuse`; refresh on staleness. Index new captures (`kind=competitive`). Uploaded competitor research is in the catalog hits: read the relevant descriptions and cite those files before capturing anything new. Run the Workspace search rule (`_operator-rules.md`) before saying a competitor is not covered.
 
 **URL policy:** Seed URLs on the watchlist are **optional**. Shared recipe: `.claude/workflows/_web-search.md`. The `competitive-capture-agent` discovers official pages with **`python3 scripts/web_search.py` first** (client-side; works when Bedrock rejects native WebSearch), then **WebFetch**es those hits. When WebFetch is refused or blocked on a public page, the same URL is read with the browser bridge (navigate, then snapshot). Do not block the scan waiting for the PM to paste links. If the PM (or a prior capture) already listed URLs, pass them through as accelerators. Competitor dumps → `state/competitive/`; brief/PRD problem–market–user–solution grounding → `state/web-search/`.
 

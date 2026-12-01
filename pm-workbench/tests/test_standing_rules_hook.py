@@ -61,6 +61,15 @@ class StandingRulesHook(unittest.TestCase):
             first = self.run_hook(tmp, {"prompt": "x"})["hookSpecificOutput"]["updatedInput"]
             self.assertEqual(self.run_hook(tmp, first), {})
 
+    def test_settled_facts_reach_the_worker_with_the_brain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.brain(tmp, "- Diagrams over walls of text.\n")
+            facts = Path(tmp) / "reference" / "context" / "settled-facts.md"
+            facts.write_text("- Widget shipped; never announce it.\n", encoding="utf-8")
+            prompt = self.run_hook(tmp, {"prompt": "x"})["hookSpecificOutput"]["updatedInput"]["prompt"]
+            self.assertIn("Diagrams over walls of text.", prompt)
+            self.assertIn("Widget shipped; never announce it.", prompt)
+
     def test_no_rules_file_allows_the_dispatch_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self.run_hook(tmp, {"prompt": "x"}), {})

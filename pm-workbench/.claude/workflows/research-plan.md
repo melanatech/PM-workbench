@@ -7,7 +7,7 @@ Execution mode: **standard** (fast=0 reviewers, standard=1–2, deep=full panel 
 
 Research target: $ARGUMENTS
 
-**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`. Cite prior research plans / discovery hits before drafting a new plan. Index the package when written (`kind=research`).
+**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`. Cite prior research plans / discovery hits before drafting a new plan. Index the package when written (`kind=research`). Catalog hits are uploaded research: read the relevant descriptions, and run the Workspace search rule (`_operator-rules.md`) before saying the question is unstudied.
 
 This system has no customer directory and no CRM access, and it must never invent one. If a warehouse lane is connected, size the cohort from the screening criteria and optionally pull participant IDs into a private, gitignored file for whoever does outreach. Never output names, emails, or contact details. A name this workflow produced would be a fabrication in the exact format of a real query result. It produces the thinking around research: who to talk to, how to reach them, and what to ask. Three parts, as one package to `outputs/research/[topic]/`:
 

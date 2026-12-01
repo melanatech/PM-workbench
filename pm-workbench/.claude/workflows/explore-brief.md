@@ -30,7 +30,7 @@ It is **not** a PRD package. No readiness score-as-PRD-gate, Feature Contract, s
 
 **Step 0 — Resolve + preflight.** Parse INIT-/COM-/topic from `$ARGUMENTS`. If the ask is only a vague "brief" with no initiative or commitment, ask once which INIT-/COM-/feature. Resolve COM → related INIT via `registers/commitments.csv` and `registers/initiatives.csv` text/links. Then run:
 `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`
-(use `--verify` if the PM asked to re-check). Read `state/.context-preflight.json`. One RESULT line: recommendation + hit count. Do not continue until this runs.
+(use `--verify` if the PM asked to re-check). Read `state/.context-preflight.json`. One RESULT line: recommendation + hit count. Uploaded files and research appear as catalog hits: read the relevant descriptions. Do not continue until this runs.
 
 **Step 1 — Gather.** Dispatch `prd-context-gatherer` with the preflight marker (it consumes `.context-preflight.json` for Prior workspace analysis — do not replace the script with ad-hoc Grep). In parallel, dispatch `internal-docs-reader` when wiki, user research, or shared-drive docs are likely relevant. **Do not draft options or the brief body before the gatherer returns** (and the docs reader, if dispatched). On `reuse_and_refresh`, spot-check the newer surface before locking the frame.
 
@@ -53,20 +53,19 @@ Show this frame **before** any alternatives.
 Outline:
 
 1. Status line (draft, meeting if known, surfaces and scope if known)
-2. Summary and the explicit ask for the meeting
+2. Summary (no "ask for the room" or meeting-ask section)
 3. Problem frame: the problem, who has it, in and out of scope, non-goals
 4. User stories: the needs, marked as hypotheses where they are not yet evidenced
-5. Starting point / what exists (cite the prior analysis by path and date on the claim; do not narrate the read)
-6. What we know and what we don't, only where it changes the bet. A short list, each line cited. Not an evidence-strength table and not a tour of sources.
-7. What decided work leaves unsolved
-8. Bet or principles (short)
-9. Alternatives (2–4): what each does, the user flow or workflow, which story it serves, what choosing it leaves on the table, the risk, the tradeoff, what would show it is the right bet, and what its requirements would focus on. Keep them as alternatives.
-10. What the requirements should focus on, across those alternatives: the problems, jobs, and boundaries. Not the process of producing them.
-11. What to measure or learn first
-12. The discussion: how to explain this so the team can compare the alternatives, the case for each function that has to buy in, and what a productive outcome of the meeting is
-13. Open questions
+5. The proposal itself, described in detail: the thing being proposed gets most of the page (each item, what it does, why it qualifies, what it needs). Generic sections stay short.
+6. Bet or principles (short)
+7. Alternatives (2–4): what each does, the user flow or workflow, which story it serves, the risk, the tradeoff, what would show it is the right bet, and what its requirements would focus on. Keep them as alternatives.
+8. What this proposal leaves unsolved: the problems in the frame that none of the alternatives fixes.
+9. What the requirements should focus on, across those alternatives: the problems, jobs, and boundaries. Not the process of producing them.
+10. What to measure or learn first
+11. The discussion: short; the case for each function that has to buy in
+12. Open questions
 
-Do not add an evidence-strength table, a source-by-source tour, or a "what I reviewed" section.
+What exists today is gathering input, not a section: it shapes the thinking, and a constraint that matters appears as one cited sentence where it applies. Do not add a "starting point" or "what exists" section, an evidence-strength table, a source-by-source tour, or a "what I reviewed" section.
 
 Before the PM sees the brief, run the voice check (`_protocol.md` § Voice check) on `drafts/[slug]-product-brief.md`.
 

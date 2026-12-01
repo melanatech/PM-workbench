@@ -22,7 +22,10 @@ from _common import (  # noqa: E402
     load_status,
     claims_verdict,
     emit,
+    is_draft_review,
+    mark_reviewed,
     log_decision,
+    log_payload_keys,
     normalize_rel,
     project_root,
     read_stdin_json,
@@ -103,6 +106,7 @@ def _line_count(path: str | None) -> int | None:
 def main() -> int:
     payload = read_stdin_json()
     root = project_root(payload)
+    log_payload_keys(root, "subagentStop", payload)
     status = payload.get("status") or ""
     loop_count = int(payload.get("loop_count") or 0)
     summary = payload.get("summary") or ""
@@ -123,8 +127,17 @@ def main() -> int:
         child_arts = ((load_status(root).get("sessions") or {}).get(child_id) or {}).get("artifacts") or {}
         modified += [p for p in child_arts if p not in modified]
 
+    reviewed = []
+    if is_draft_review(payload) and status == "completed":
+        reviewed = mark_reviewed(root, parent_id, payload.get("task") or "")
+
     failing_files = refile_for_parent(root, parent_id, modified)
-    verdict = claims_verdict(summary, root)
+    # A draft review quotes the draft's own lines back; it states no new claims.
+    verdict = (
+        {"ok": True, "flagged": False, "found": {}, "table": ""}
+        if reviewed or is_draft_review(payload)
+        else claims_verdict(summary, root)
+    )
     if not verdict["ok"] and status == "completed":
         # The IDE drops subagentStop followup_message, so the coordinator's own
         # stop hook is the one that can send work back: file it there.
@@ -161,6 +174,7 @@ def main() -> int:
         "transcript_lines_after_read": _line_count(worker_transcript),
         "dispatch_block_in_task": MARKER in (payload.get("task") or ""),
         "child_conversation_id": payload.get("child_conversation_id"),
+        "draft_reviewed": reviewed,
         "payload_keys": sorted(payload.keys()),
     }
 
@@ -185,12 +199,12 @@ def main() -> int:
             "These files you modified are failing the workbench gates (see "
             "`state/hooks/gate-status.json`): "
             + ", ".join(f"`{p}`" for p in failing_files)
-            + ". Fix them (design check, number ledger, or claim table) before returning."
+            + ". Fix them (design check or number ledger) before returning. Do not add a claim table."
         )
     if loop_count == LOOP_LIMIT - 1:
         parts.append(
-            "Last attempt: if you still cannot source a claim, say so plainly in your result "
-            "and mark it `unverified` in the claim table. Do not present it as fact."
+            "Last attempt: if you still cannot source a claim, remove it or say it is unverified "
+            "in the sentence. Do not add a claim table. Do not present it as fact."
         )
     task = payload.get("task") or ""
     if MARKER not in task and DISPATCH_BLOCK_REF not in task:

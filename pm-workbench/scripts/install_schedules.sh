@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Weekday LaunchAgents for the three unattended tasks. Weekly and monthly stay manual.
+# Weekday LaunchAgents for the three unattended tasks. Weekly and monthly workflow runs stay manual.
 # daily-brief and todo-sweep get 7, 9 and 11 o'clock slots and run once per day (the first that succeeds).
 # launchd runs a missed calendar job once at wake; cron skips it.
 # --with-measurement also installs the two no-model script jobs (Fridays: metrics-snapshot 16:00,
 # workbench-health 16:15). Opt in only after the three above have run cleanly for a week.
+# --with-remeasure also installs the monthly no-model complaints re-measure (day 1 of each month, 16:30;
+# scripts/workbench_complaints.py through run_scheduled.py, so it gets the same logging and banners).
 #
 #   bash scripts/install_schedules.sh
 #   bash scripts/install_schedules.sh --root ~/pm-live
 #   bash scripts/install_schedules.sh --with-measurement
+#   bash scripts/install_schedules.sh --with-remeasure
 #   bash scripts/install_schedules.sh --dry-run [--with-measurement]   # print the plists; write and load nothing
 #   bash scripts/install_schedules.sh --uninstall
 #
@@ -21,14 +24,16 @@ ROOT=""
 UNINSTALL=0
 DRY_RUN=0
 MEASUREMENT=0
+REMEASURE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --root) ROOT="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --with-measurement) MEASUREMENT=1; shift ;;
+    --with-remeasure) REMEASURE=1; shift ;;
     -h|--help)
-      sed -n '2,16p' "$0"
+      sed -n '2,19p' "$0"
       exit 0
       ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -60,6 +65,7 @@ LABELS=(
   com.pm-workbench.inbox-watch
   com.pm-workbench.metrics-snapshot
   com.pm-workbench.workbench-health
+  com.pm-workbench.complaints-remeasure
 )
 
 if [[ "$DRY_RUN" -eq 0 ]]; then
@@ -133,6 +139,21 @@ calendar_weekly() {
 EOF
 }
 
+# One day of the month: calendar_monthly <day 1-28> <hour> <minute>
+calendar_monthly() {
+  cat <<EOF
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Day</key>
+    <integer>$1</integer>
+    <key>Hour</key>
+    <integer>$2</integer>
+    <key>Minute</key>
+    <integer>$3</integer>
+  </dict>
+EOF
+}
+
 install_one() {
   local task="$1"
   local calendar="$2"
@@ -200,6 +221,9 @@ install_one inbox-watch "$CAL_INBOX" inbox-watch --if-new-inbox
 if [[ "$MEASUREMENT" -eq 1 ]]; then
   install_one metrics-snapshot "$(calendar_weekly 5 16 0)" metrics-snapshot
   install_one workbench-health "$(calendar_weekly 5 16 15)" workbench-health
+fi
+if [[ "$REMEASURE" -eq 1 ]]; then
+  install_one complaints-remeasure "$(calendar_monthly 1 16 30)" complaints-remeasure
 fi
 [[ "$DRY_RUN" -eq 1 ]] && exit 0
 

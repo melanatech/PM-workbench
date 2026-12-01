@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""Judge whether a team-facing draft sounds like a person on the team.
+"""Judge whether a team-facing draft is easy for its reader to read.
 
-This is a read of the prose, not a phrase list. The rubric is the External
-writing section of ``reference/context/writing-style.md`` when that file has
-one. Otherwise a short generic rubric is used.
+The model judge decides. It reads the prose against the External writing
+section of ``reference/context/writing-style.md`` when that file has one,
+otherwise a short generic rubric. A phrase list (contrastive negation,
+announcement labels, brochure filler, slogan cadence) finds candidate lines
+and hands them to the judge as hints. A phrase hit never fails a draft by
+itself. Quoted lines and fenced code are skipped for the hints.
 
   python3 scripts/check_voice.py <file> [<file> ...]
   python3 scripts/check_voice.py --root <live> <file>
+  python3 scripts/check_voice.py --patterns-only <file>
 
-Exit 0 when the draft passes, or when the judge could not run (that case is
-printed, and the draft is still saved). Exit 1 when the judge fails the draft.
-A write hook turns that failure into a block so the file is not saved. A check
-that did not run is not a failure.
+Exit 1 only when the model judge fails the draft. A write hook turns that into
+a block. When the judge cannot run, the result is ``voice judge did not run``;
+in Cursor the ``draft-reviewer`` subagent is the judge, and the stop hook
+requires it. ``--patterns-only`` lists phrase hints and always exits 0; it is
+never a voice verdict.
 
 Set CHECK_VOICE_REPLY to a JSON reply to skip the model (tests).
 Set CHECK_VOICE_DISABLE=1 to skip the check.
@@ -25,7 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_RUBRIC = """
@@ -33,9 +38,124 @@ Sound like a person on the team talking: specific, spoken, worth reading.
 Fail prose that performs structure or sharpness instead of saying the thing:
 a memo cadence, a heading that announces the move the next lines will make,
 a sentence that exists to set up its own opposite, or a throat-clearing open.
+Fail heavy AI speak: contrastive negation ("X, not Y", "this is not",
+"rather than", "instead of" as a style move), announcement labels ("Bottom
+line", "Here's the thing", "The key is", "It's worth noting", "Importantly"),
+brochure filler (delve, leverage, foster, robust, seamless, landscape, unlock,
+empower, holistic, nuanced), slogan cadence (em-dash lectures, "don't
+re-litigate", "Detail lives here"), fragment lead-ins (a short bold
+sentence such as "The question." or "The test." used as a header), and
+stacked refusal framing. State the thing itself.
 A direct statement can stand, including a scope cut, an exclusion, or a
 tradeoff named as a cost.
 """.strip()
+
+# Heavy AI speak as a voice class. Ordinary "does not" / "can't" is fine.
+# Quoted blockquotes and fenced code are skipped in ai_speak_notes().
+_FILLER = (
+    "delve",
+    "leverage",
+    "foster",
+    "robust",
+    "seamless",
+    "landscape",
+    "unlock",
+    "empower",
+    "holistic",
+    "nuanced",
+)
+
+AI_SPEAK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r",\s+not\s+", re.I),
+        "AI speak: contrastive negation (X, not Y)",
+    ),
+    (
+        re.compile(r"\bthis is not\b", re.I),
+        "AI speak: contrastive negation (this is not)",
+    ),
+    (
+        re.compile(r"\bthis isn'?t\b.{0,100}?\bit'?s\b", re.I | re.S),
+        "AI speak: contrastive negation (this isn't X, it's Y)",
+    ),
+    (
+        re.compile(r"\bit'?s not\b.{0,100}?\bit'?s\b", re.I | re.S),
+        "AI speak: contrastive negation (It's not X, it's Y)",
+    ),
+    (
+        re.compile(r"\brather than\b", re.I),
+        "AI speak: contrastive negation (rather than)",
+    ),
+    (
+        re.compile(r"\binstead of\b", re.I),
+        "AI speak: contrastive negation (instead of)",
+    ),
+    (
+        re.compile(r"\*\*[A-Z][\w'’ /-]{0,40}\.\*\*"),
+        "AI speak: fragment lead-in (a short bold sentence standing in for a header, like **The test.**)",
+    ),
+    (
+        re.compile(r"\bdon'?t re-?litigate\b", re.I),
+        "AI speak: slogan cadence (don't re-litigate)",
+    ),
+    (
+        re.compile(r"\bdo not re-?litigate\b", re.I),
+        "AI speak: slogan cadence (do not re-litigate)",
+    ),
+    (
+        re.compile(r"(?i)\bbottom line\b"),
+        "AI speak: announcement label (Bottom line)",
+    ),
+    (
+        re.compile(r"(?i)\bhere'?s the thing\b"),
+        "AI speak: announcement label (Here's the thing)",
+    ),
+    (
+        re.compile(r"(?i)\bhere is the thing\b"),
+        "AI speak: announcement label (Here is the thing)",
+    ),
+    (
+        re.compile(r"(?i)\bthe key is\b"),
+        "AI speak: announcement label (The key is)",
+    ),
+    (
+        re.compile(r"(?i)\bit'?s worth noting\b"),
+        "AI speak: announcement label (It's worth noting)",
+    ),
+    (
+        re.compile(r"(?i)\bit is worth noting\b"),
+        "AI speak: announcement label (It is worth noting)",
+    ),
+    (
+        re.compile(r"(?i)\bimportantly\b"),
+        "AI speak: announcement label (Importantly)",
+    ),
+    (
+        re.compile(r"(?i)\bdetail lives here\b"),
+        "AI speak: slogan cadence (Detail lives here)",
+    ),
+    (
+        re.compile(
+            r"[—–]\s*(?:don'?t|do not|never|remember|here'?s the|the point is|importantly)\b",
+            re.I,
+        ),
+        "AI speak: em-dash lecture",
+    ),
+    (
+        re.compile(
+            r"\b(?:this is not|this isn'?t|it is not|it'?s not)\b.{0,80}\b(?:this is not|this isn'?t|it is not|it'?s not)\b",
+            re.I | re.S,
+        ),
+        "AI speak: stacked negation / refusal framing",
+    ),
+    (
+        re.compile(r"\b(?:" + "|".join(_FILLER) + r")\b", re.I),
+        "AI speak: brochure filler",
+    ),
+)
+
+# Back-compat alias for older tests and callers.
+CONTRAST_PATTERNS = AI_SPEAK_PATTERNS
 
 TEAM_PREFIXES = (
     "outputs/prds/",
@@ -57,6 +177,7 @@ SECTION_RE = re.compile(
     re.M | re.S,
 )
 TEMPLATE_RE = re.compile(r"(?m)^status:\s*template\s*$")
+NAMES_RE = re.compile(r"^## Product names\b[^\n]*\n(.*?)(?=^## |\Z)", re.M | re.S)
 
 
 @dataclass
@@ -67,11 +188,15 @@ class Note:
 
 @dataclass
 class Verdict:
-    """``ok`` is True on a pass. ``unavailable`` means the judge did not run."""
+    """``ok`` is True on a pass. ``unavailable`` means the judge did not run.
+
+    ``hints`` are phrase-list matches. They inform the judge and never fail a draft.
+    """
 
     ok: bool
     notes: list[Note]
     unavailable: str = ""
+    hints: list[Note] = field(default_factory=list)
 
 
 def is_team_facing(relative: str, text: str = "") -> bool:
@@ -112,6 +237,32 @@ def rubric_for(workspace: Path) -> str:
     return DEFAULT_RUBRIC
 
 
+def product_names(workspace: Path) -> tuple[str, ...]:
+    """Bullets under ``## Product names`` in the live writing-style.md.
+
+    A listed name is matched case-sensitively, so a product called "Unlock Pay"
+    passes while the verb "unlock" is still filler.
+    """
+    live = workspace / "reference" / "context" / "writing-style.md"
+    if not live.is_file():
+        return ()
+    match = NAMES_RE.search(live.read_text(encoding="utf-8", errors="replace"))
+    if not match:
+        return ()
+    names = []
+    for line in match.group(1).splitlines():
+        item = re.sub(r"^\s*[-*]\s+", "", line).strip().strip("`")
+        if item and line.lstrip()[:1] in "-*":
+            names.append(item)
+    return tuple(names)
+
+
+def _mask_names(line: str, names: tuple[str, ...]) -> str:
+    for name in names:
+        line = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", " ", line)
+    return line
+
+
 def prose_of(text: str) -> str:
     body = FRONT_RE.sub("", text, count=1)
     body = FENCE_RE.sub(" ", body)
@@ -124,18 +275,82 @@ def prose_of(text: str) -> str:
     return body
 
 
-def _prompt(rubric: str, draft: str) -> str:
+_PATH_RE = re.compile(r"\]\([^)]*\)|`[^`]*`|https?://\S+")
+
+
+def _line_for_ai_speak(line: str) -> str | None:
+    """Return draft prose to scan, or None when the line is a quote/fence skip."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    if stripped.startswith("```"):
+        return None
+    if stripped.startswith(">"):
+        return None
+    # Drop surrounding straight or curly quotes that wrap a whole line.
+    if len(stripped) >= 2 and stripped[0] in "\"'“‘" and stripped[-1] in "\"'”’":
+        return None
+    return stripped
+
+
+def ai_speak_notes(text: str, names: tuple[str, ...] = ()) -> list[Note]:
+    """Fail heavy AI-speak patterns in drafted prose.
+
+    Skips fenced code, markdown blockquotes, a whole line wrapped in quotes
+    (a copied product phrase), and the exact product names in ``names``.
+    Ordinary negation such as "does not" or "can't" is allowed; phrase
+    patterns catch the tic, not every "not".
+    """
+    body = FRONT_RE.sub("", text, count=1)
+    body = FENCE_RE.sub("\n", body)
+    if "<" in body and ">" in body:
+        body = TAG_RE.sub(" ", body)
+    found: list[Note] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in body.splitlines():
+        line = _line_for_ai_speak(raw)
+        if line is None:
+            continue
+        # Link targets, inline code and bare URLs are paths and names, not prose.
+        scan = _mask_names(_PATH_RE.sub(" ", line), names)
+        for pattern, why in AI_SPEAK_PATTERNS:
+            if not pattern.search(scan):
+                continue
+            key = (line, why)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(Note(line, why))
+    return found
+
+
+def contrast_notes(text: str) -> list[Note]:
+    """Back-compat name for :func:`ai_speak_notes`."""
+    return ai_speak_notes(text)
+
+
+def _prompt(rubric: str, draft: str, hints: list[Note] | None = None) -> str:
+    hint_text = ""
+    if hints:
+        hint_text = (
+            "A phrase script flagged these lines. They are hints only: fail one only "
+            "if it actually makes the line harder to read or sound generated.\n"
+            + "\n".join(f"- {n.quote} ({n.why})" for n in hints)
+            + "\n\n"
+        )
     return (
-        "Judge this team-facing draft. Read it. Decide whether a teammate would "
-        "hear a person on the team talking.\n\n"
+        "Judge this team-facing draft as its reader would. For each line, ask: would "
+        "the reader understand it on the first pass, and does it sound like a person "
+        "on the team wrote it?\n\n"
         f"Rubric:\n{rubric}\n\n"
-        "Fail the draft when the writing performs structure or sharpness instead of "
-        "saying the thing: a memo cadence, a heading that announces the move the next "
-        "lines will make, a sentence that exists to set up its own opposite, or a "
-        "throat-clearing open. Pass a direct statement, including a scope cut, an "
-        "exclusion, or a tradeoff named as a cost. Pass the structure the document "
-        "type requires: a section, a table, a test case, a ticket key, or a workspace "
-        "id in a working draft. Those are not the problem.\n\n"
+        "Fail a line the reader would have to read twice: a run-on list, several ideas "
+        "packed into one sentence or table cell, a string of links or ticket keys, detail "
+        "below the level the reader acts on, an unexplained internal term, a memo cadence, "
+        "a heading that announces its own move, a sentence set up to knock down its own "
+        "opposite, or a throat-clearing open. Judge the line as a whole; a word on a "
+        "list is not a failure by itself. Pass a direct statement, a scope cut, a named "
+        "tradeoff, and the structure the document type requires.\n\n"
+        f"{hint_text}"
         'Return JSON only, no markdown:\n{"pass": true}\nor\n'
         '{"pass": false, "notes": [{"quote": "the sentence", "why": "one short clause"}]}\n\n'
         "List every problem in this draft. Quote each one once. Do not stop after a sample, "
@@ -144,9 +359,16 @@ def _prompt(rubric: str, draft: str) -> str:
     )
 
 
+# ask_model prefixes a failed Claude call with this so the reason survives.
+_UNAVAILABLE = "__VOICE_JUDGE_UNAVAILABLE__\n"
+
+
 def _parse(raw: str | None) -> Verdict:
     if not raw or not raw.strip():
         return Verdict(False, [], unavailable="the judge returned nothing")
+    if raw.startswith(_UNAVAILABLE):
+        reason = raw[len(_UNAVAILABLE):].strip() or "the judge returned nothing"
+        return Verdict(False, [], unavailable=reason[:300])
     match = re.search(r"\{.*\}", raw, re.S)
     if not match:
         return Verdict(False, [], unavailable="the judge did not return JSON")
@@ -188,27 +410,32 @@ def ask_model(prompt: str) -> str | None:
     if "CHECK_VOICE_REPLY" in os.environ:
         return os.environ.get("CHECK_VOICE_REPLY") or None
     binary = _claude_bin()
-    if not binary:
-        return None
-    model = os.environ.get("VOICE_CHECK_MODEL", "sonnet")
-    env = {**os.environ, "SESSION_MEMORY_INTERNAL": "1"}
-    try:
-        result = subprocess.run(
-            # A check answers one prompt. No tools, no project context, and not saved as a session.
-            [binary, "-p", prompt, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-             "--system-prompt", "Answer the prompt. Reply with JSON only.",
-             "--no-session-persistence", "--model", model, "--permission-mode", "dontAsk"],
-            capture_output=True,
-            text=True,
-            timeout=150,
-            cwd=_lean_cwd(),
-            env=env,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode != 0 or not result.stdout.strip():
-        return None
-    return result.stdout
+    claude_failure = ""
+    if binary:
+        model = os.environ.get("VOICE_CHECK_MODEL", "sonnet")
+        env = {**os.environ, "SESSION_MEMORY_INTERNAL": "1"}
+        try:
+            result = subprocess.run(
+                # A check answers one prompt. No tools, no project context, and not saved as a session.
+                [binary, "-p", prompt, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+                 "--system-prompt", "Answer the prompt. Reply with JSON only.",
+                 "--no-session-persistence", "--model", model, "--permission-mode", "dontAsk"],
+                capture_output=True,
+                text=True,
+                timeout=150,
+                cwd=_lean_cwd(),
+                env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            claude_failure = str(exc).strip().splitlines()[0][:300]
+        else:
+            detail = (result.stdout or result.stderr or "").strip()
+            if result.returncode == 0 and detail:
+                return result.stdout
+            claude_failure = detail.splitlines()[0][:300] if detail else f"claude exited {result.returncode} with no output"
+    else:
+        claude_failure = "claude CLI is not installed"
+    return _UNAVAILABLE + claude_failure + " (in Cursor, dispatch the draft-reviewer subagent on the file for the voice judgment)"
 
 
 DRAFT_OVERRIDE = (
@@ -220,24 +447,54 @@ DRAFT_OVERRIDE = (
 )
 
 
-def evaluate(text: str, rubric: str, ask=ask_model, relative: str = "") -> Verdict:
+def evaluate(
+    text: str,
+    rubric: str,
+    ask=ask_model,
+    relative: str = "",
+    patterns_only: bool = False,
+    names: tuple[str, ...] = (),
+) -> Verdict:
     draft = prose_of(text)
-    if len(draft) < 24:
-        return Verdict(True, [])
+    hits = ai_speak_notes(text, names)
+    if patterns_only or len(draft) < 24:
+        return Verdict(True, [], hints=hits)
     rel = relative.replace(os.sep, "/")
     if rel.startswith(("outputs/prds/", "drafts/")) or "/outputs/prds/" in f"/{rel}" or "/drafts/" in f"/{rel}":
         rubric = rubric + "\n\n" + DRAFT_OVERRIDE
-    raw = ask(_prompt(rubric, draft))
-    return _parse(raw)
+    model = _parse(ask(_prompt(rubric, draft, hits)))
+    if model.unavailable:
+        return Verdict(False, [], unavailable=model.unavailable, hints=hits)
+    if not model.ok:
+        return Verdict(False, model.notes)
+    return Verdict(True, [])
 
 
-def report(relative: str, verdict: Verdict) -> str:
-    if verdict.unavailable:
-        return (
-            f"voice check did not run on {relative}: {verdict.unavailable}. "
-            "Save the file. This is not a voice failure."
+def _hint_lines(hints: list[Note]) -> list[str]:
+    if not hints:
+        return []
+    return ["Phrase hints for the judge (not failures):"] + [
+        f"  - {n.quote} ({n.why})" for n in hints
+    ]
+
+
+def report(relative: str, verdict: Verdict, patterns_only: bool = False) -> str:
+    if verdict.unavailable and not verdict.notes:
+        return "\n".join(
+            [
+                f"voice judge did not run: {verdict.unavailable}. "
+                "Save the file. This is not a voice failure."
+            ]
+            + _hint_lines(verdict.hints)
         )
     if verdict.ok:
+        if patterns_only:
+            first = (
+                f"phrase hints: {relative} ({len(verdict.hints)}; model voice judge not run)"
+                if verdict.hints
+                else f"phrase check passed: {relative} (model voice judge not run)"
+            )
+            return "\n".join([first] + _hint_lines(verdict.hints))
         return f"voice check passed: {relative}"
     lines = [
         f"VOICE in {relative}",
@@ -255,32 +512,65 @@ def report(relative: str, verdict: Verdict) -> str:
     return "\n".join(lines)
 
 
-def judge(text: str, workspace: Path, ask=ask_model, relative: str = "") -> Verdict:
+def judge(
+    text: str,
+    workspace: Path,
+    ask=ask_model,
+    relative: str = "",
+    patterns_only: bool = False,
+) -> Verdict:
     if os.environ.get("CHECK_VOICE_DISABLE") == "1":
         return Verdict(True, [])
-    return evaluate(text, rubric_for(workspace), ask=ask, relative=relative)
+    return evaluate(
+        text,
+        rubric_for(workspace),
+        ask=ask,
+        relative=relative,
+        patterns_only=patterns_only,
+        names=product_names(workspace),
+    )
 
 
-def check_file(path: Path, workspace: Path, ask=ask_model) -> Verdict:
+def check_file(
+    path: Path,
+    workspace: Path,
+    ask=ask_model,
+    patterns_only: bool = False,
+) -> Verdict:
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
         relative = str(path.resolve().relative_to(workspace.resolve()))
     except ValueError:
         relative = path.name
-    return judge(text, workspace, ask=ask, relative=relative)
+    return judge(
+        text, workspace, ask=ask, relative=relative, patterns_only=patterns_only
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     workspace = Path.cwd()
+    patterns_only = False
+    if args[:1] == ["--patterns-only"]:
+        patterns_only = True
+        args = args[1:]
     if args[:1] == ["--root"]:
         if len(args) < 3:
-            print("usage: check_voice.py --root <live> <file> ...", file=sys.stderr)
+            print(
+                "usage: check_voice.py [--patterns-only] [--root <live>] <file> ...",
+                file=sys.stderr,
+            )
             return 2
         workspace = Path(args[1]).expanduser().resolve()
         args = args[2:]
+    if args[:1] == ["--patterns-only"]:
+        patterns_only = True
+        args = args[1:]
     if not args:
-        print("usage: check_voice.py <file> ...", file=sys.stderr)
+        print(
+            "usage: check_voice.py [--patterns-only] [--root <live>] <file> ...",
+            file=sys.stderr,
+        )
         return 2
     failed = False
     for raw in args:
@@ -290,8 +580,8 @@ def main(argv: list[str] | None = None) -> int:
         if not path.is_file():
             print(f"voice check did not run: {raw} is not a file")
             continue
-        verdict = check_file(path, workspace)
-        print(report(str(raw), verdict))
+        verdict = check_file(path, workspace, patterns_only=patterns_only)
+        print(report(str(raw), verdict, patterns_only=patterns_only))
         if not verdict.ok and not verdict.unavailable:
             failed = True
     return 1 if failed else 0

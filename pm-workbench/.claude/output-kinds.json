@@ -1,0 +1,520 @@
+{
+  "description": "What each kind of output is, who reads it, and which checks it gets. First matching kind wins. Paths are relative to the workspace root; 'paths' globs match the whole path ('*' crosses folders), 'names' globs match the file name only, 'first_line' regexes match the first non-empty line. A local file (reference/context/output-kinds.local.json) can add kinds ahead of these or extend a kind's patterns. Files under these roots that match no kind get the 'unclassified' checks and a warning.",
+  "roots": [
+    "outputs/",
+    "drafts/",
+    "roadmap/"
+  ],
+  "checks": {
+    "review": "draft-reviewer: does what the PM asked, everywhere it applies; nothing unasked; template guidance; reads easily for its reader",
+    "numbers": "every number traces to the sibling -number-ledger.md (check_number_consistency.py). 'required': the ledger must exist when the file has numbers; 'if_ledger': checked when a ledger exists",
+    "product_rules": "standing product rules (reference/context/product-rules.json) are not broken",
+    "claims": "people and absence claims are sourced: 'inline' in the sentence, 'sidecar' in the ledger or .sources.md, 'off' not checked",
+    "design_preserved": "an existing HTML page keeps its design when edited (check_design_preserved.py)",
+    "impeccable": "Impeccable craft pass when building or restyling",
+    "guardrails": "company design-system guardrails check (prototypes and customer UI, not working boards)",
+    "labels": "no workspace labels: register ids, workspace paths, [NEEDS INPUT], provenance tags",
+    "ownership": "comment on another owner's item; never rewrite their text",
+    "approval": "posting or sending needs the PM's explicit yes",
+    "result_real": "a saved query result is not an error, a log line, or all zeros"
+  },
+  "kinds": [
+    {
+      "id": "stale_copy",
+      "label": "Stale copy",
+      "reader": "nobody",
+      "match": {
+        "names": [
+          "*.pre-*",
+          "* copy.*",
+          "*-checked.html"
+        ],
+        "paths": [
+          "*-backup/*"
+        ],
+        "first_line": [
+          "^(#+\\s*)?\\**\\s*SUPERSEDED"
+        ]
+      },
+      "archive": true,
+      "checks": {}
+    },
+    {
+      "id": "sidecar",
+      "label": "Ledger, sources or method sidecar",
+      "reader": "a script, the next session",
+      "match": {
+        "names": [
+          "*-number-ledger.md",
+          "*.sources.md",
+          "sources.md",
+          "*-method.md",
+          "*-method-*.md",
+          "*-workbench-notes.md",
+          "*-status-queries.md",
+          "*-tieout-results.md"
+        ]
+      },
+      "checks": {}
+    },
+    {
+      "id": "asset",
+      "label": "Chart, diagram or screenshot",
+      "reader": "readers of the doc it sits in",
+      "match": {
+        "names": [
+          "*.png",
+          "*.jpg",
+          "*.jpeg",
+          "*.svg",
+          "*.gif",
+          "*.mp4",
+          "*.xlsx",
+          "*.docx",
+          ".DS_Store"
+        ]
+      },
+      "checks": {}
+    },
+    {
+      "id": "query_result",
+      "label": "Query result or raw extract",
+      "reader": "a script",
+      "match": {
+        "names": [
+          "*.csv",
+          "*.error.txt",
+          "rerun_*",
+          "setup_t_*.md"
+        ],
+        "paths": [
+          "*_raw/*"
+        ]
+      },
+      "checks": {
+        "result_real": true
+      }
+    },
+    {
+      "id": "machine",
+      "label": "Script, data file, agent brief, apply log or dispatch plan",
+      "reader": "a script or a worker",
+      "match": {
+        "names": [
+          "*.py",
+          "*.json",
+          "_*",
+          "APPLY-LOG*.md",
+          "*-APPLY-LOG*.md",
+          "*-change-log.md",
+          "*-dispatch-plan*.md",
+          "*-sweep.md",
+          "*-BRIEF.md"
+        ],
+        "paths": [
+          "*/_*/*"
+        ]
+      },
+      "checks": {}
+    },
+    {
+      "id": "public_cut",
+      "label": "Public share cut",
+      "reader": "people outside the team",
+      "match": {
+        "names": [
+          "*.public.md",
+          "*-external.md"
+        ],
+        "paths": [
+          "outputs/external/*"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "claims": "inline",
+        "labels": true,
+        "approval": true
+      }
+    },
+    {
+      "id": "support_doc",
+      "label": "Support and launch doc",
+      "reader": "support, account teams, customers",
+      "match": {
+        "names": [
+          "*release-notes*",
+          "*internal-faq*",
+          "*demo-script*",
+          "*briefing*",
+          "*troubleshooting*",
+          "*fact-sheet*",
+          "*known-limitations*",
+          "*customer-doc*"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "claims": "inline",
+        "labels": true,
+        "design_preserved": true,
+        "impeccable": true,
+        "approval": true
+      }
+    },
+    {
+      "id": "handoff",
+      "label": "Expert or partner-team handoff",
+      "reader": "a subject expert or partner team",
+      "match": {
+        "names": [
+          "*handoff*.md",
+          "questions-by-*.md",
+          "*-for-experts*.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "product_rules": true,
+        "claims": "inline",
+        "labels": true,
+        "approval": true
+      }
+    },
+    {
+      "id": "message",
+      "label": "Slack or direct message",
+      "reader": "a teammate or channel",
+      "match": {
+        "names": [
+          "*slack*.md",
+          "*-dm-*.md",
+          "*-message*.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "claims": "inline",
+        "approval": true
+      }
+    },
+    {
+      "id": "owner_comment",
+      "label": "Comment on someone else's item",
+      "reader": "the item's owner",
+      "match": {
+        "names": [
+          "*-comments-draft.md",
+          "draft-replies-*.md",
+          "*-comment-draft.md"
+        ],
+        "paths": [
+          "*owner-comment-drafts/*"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "product_rules": true,
+        "claims": "inline",
+        "ownership": true,
+        "approval": true
+      }
+    },
+    {
+      "id": "jira_draft",
+      "label": "Jira ticket draft",
+      "reader": "engineering",
+      "match": {
+        "names": [
+          "jira-*.md",
+          "*-tickets.md",
+          "cards-*.md"
+        ],
+        "paths": [
+          "*-jira-drafts/*"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "claims": "inline",
+        "ownership": true,
+        "approval": true
+      }
+    },
+    {
+      "id": "confluence_page",
+      "label": "Confluence page body",
+      "reader": "the team and partner teams",
+      "match": {
+        "names": [
+          "*confluence*.md",
+          "*-goals-and-milestones*.md",
+          "*-publish-body*.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "claims": "inline",
+        "ownership": true,
+        "approval": true
+      }
+    },
+    {
+      "id": "change_plan",
+      "label": "Jira or Confluence change plan",
+      "reader": "the PM, to approve",
+      "match": {
+        "names": [
+          "CHANGE-LIST*.md",
+          "MOVE-LIST*.md",
+          "*change-plan*.md",
+          "*-change-list.md"
+        ]
+      },
+      "checks": {
+        "product_rules": true,
+        "claims": "inline",
+        "ownership": true
+      }
+    },
+    {
+      "id": "board",
+      "label": "Working board",
+      "reader": "the PM or a meeting room",
+      "match": {
+        "names": [
+          "*-board.html",
+          "*-review.html",
+          "*-explorer.html"
+        ],
+        "paths": [
+          "outputs/gallery/*"
+        ]
+      },
+      "checks": {
+        "design_preserved": true,
+        "impeccable": true
+      }
+    },
+    {
+      "id": "mock",
+      "label": "Mock or model test with invented data",
+      "reader": "internal discussion",
+      "match": {
+        "names": [
+          "*mock*.html",
+          "*model-test*.html"
+        ]
+      },
+      "checks": {}
+    },
+    {
+      "id": "prd",
+      "label": "PRD or product brief",
+      "reader": "engineering and design",
+      "match": {
+        "names": [
+          "*-product-brief.md",
+          "*one-pager*.md",
+          "*2-pager*.md"
+        ],
+        "paths": [
+          "outputs/prds/*/prd*.md",
+          "outputs/prds/*/contract.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "if_ledger",
+        "product_rules": true,
+        "claims": "inline"
+      }
+    },
+    {
+      "id": "team_plan",
+      "label": "Launch, ramp, test or experiment plan",
+      "reader": "the team",
+      "match": {
+        "names": [
+          "*launch-checklist*.md",
+          "*ramp-plan*.md",
+          "*monitoring-plan*.md",
+          "*experiment-plan*.md",
+          "*test-plan*.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "if_ledger",
+        "product_rules": true,
+        "claims": "inline"
+      }
+    },
+    {
+      "id": "leadership_update",
+      "label": "Leadership update",
+      "reader": "leadership",
+      "match": {
+        "names": [
+          "*weekly-update*.md",
+          "*leadership-update*.md",
+          "*status-update*.md",
+          "*manager-onepager*.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "claims": "sidecar"
+      }
+    },
+    {
+      "id": "readout",
+      "label": "Data or research readout",
+      "reader": "the team",
+      "match": {
+        "names": [
+          "*readout*.md",
+          "*landscape*.md",
+          "*findings*.md",
+          "*results-memo*.md",
+          "*-story.md",
+          "*-baseline.md",
+          "*session-report*.md"
+        ],
+        "paths": [
+          "outputs/analyses/*.md",
+          "outputs/research/*.md",
+          "outputs/releases/*.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "claims": "inline"
+      }
+    },
+    {
+      "id": "message_hub",
+      "label": "To-do work draft (often holds an outbound message)",
+      "reader": "the PM, then whoever it goes to",
+      "match": {
+        "names": [
+          "TODO-*.md"
+        ],
+        "paths": [
+          "outputs/todo-drafts/*"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "if_ledger",
+        "product_rules": true,
+        "claims": "inline",
+        "approval": true
+      }
+    },
+    {
+      "id": "working_notes",
+      "label": "Working notes for the PM",
+      "reader": "the PM",
+      "match": {
+        "names": [
+          "*-meeting.md",
+          "*-meeting-prep.md",
+          "*process-inbox*.md",
+          "*context-reconcile*.md",
+          "*jira-reconcile*.md",
+          "*okr-report*.md",
+          "*workbench-health*.md",
+          "*workbench-review*.md",
+          "*postmortem*.md",
+          "PLAN*.md",
+          "approvals-needed*.md",
+          "*-proposals.md",
+          "*-pm-answers.md",
+          "SUMMARY.md",
+          "FOLLOW-UPS.md"
+        ],
+        "paths": [
+          "outputs/daily/*",
+          "outputs/monthly/*",
+          "outputs/todo-proposals/*"
+        ]
+      },
+      "checks": {
+        "claims": "inline"
+      }
+    },
+    {
+      "id": "strategy_doc",
+      "label": "Strategy, KR or roadmap doc",
+      "reader": "leadership and the team",
+      "match": {
+        "names": [
+          "*strategy*.md",
+          "*vision*.md",
+          "*kr-*.md",
+          "*roadmap*.md",
+          "*memo*.md",
+          "*proposal*.md"
+        ],
+        "paths": [
+          "roadmap/*.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "claims": "sidecar"
+      }
+    },
+    {
+      "id": "shared_page",
+      "label": "Shared HTML page",
+      "reader": "leadership and the team",
+      "match": {
+        "names": [
+          "*.html",
+          "*.htm"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "required",
+        "product_rules": true,
+        "design_preserved": true,
+        "impeccable": true
+      }
+    }
+  ],
+  "unclassified": {
+    "id": "unclassified",
+    "label": "Unclassified human-facing file",
+    "reader": "unknown",
+    "checks": {
+      "review": true,
+      "numbers": "if_ledger",
+      "product_rules": true,
+      "claims": "inline"
+    },
+    "text_suffixes": [
+      ".md",
+      ".html",
+      ".htm",
+      ".txt"
+    ]
+  }
+}

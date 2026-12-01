@@ -24,6 +24,8 @@ PATH_RE = re.compile(
     r"""path\s*[=:]\s*['"]([^'"]+)['"]|path:\s*['"]([^'"]+)['"]""",
     re.I,
 )
+# PM decision 2026-11-12: experiences wins every surface it covers, including report surfaces.
+PREFERRED_REPOS = ("experiences",)
 TICKET_COMMIT_RE = re.compile(r"\b[A-Z]{2,10}-\d{2,6}\b")
 SCOPED_PKG_RE = re.compile(r'"name"\s*:\s*"(@[^/"]+/[^"]+)"')
 
@@ -66,6 +68,11 @@ def _collect_routes(repo: Path) -> list[str]:
             low = p.as_posix().lower()
             if any(x in low for x in ("route", "nav", "router", "pages", "/index.")):
                 candidates.append(p)
+    # Module-style monorepos (e.g. experiences) keep route descriptors in modules/*/screens/*oute*.ts
+    modules = repo / "modules"
+    if modules.is_dir():
+        for pat in patterns:
+            candidates.extend(modules.glob(f"*/screens/*oute*{pat[1:]}"))
     seen_files: set[Path] = set()
     for p in candidates:
         if p in seen_files or not p.is_file():
@@ -221,18 +228,11 @@ def build_surfaces(profiles: list[dict]) -> dict[str, list[dict]]:
                 }
             )
     for route, cands in surfaces.items():
+        # product first, then PM-preferred repo (experiences wins over other product repos), then newest commit
         cands.sort(
             key=lambda c: (
                 role_rank.get(c.get("role") or "other", 9),
-                # newer first: invert date string by sorting reverse
-                "0000" if not c.get("commit_date") else c["commit_date"],
-            ),
-            reverse=False,
-        )
-        # product first: sort by role_rank ascending, then commit_date descending
-        cands.sort(
-            key=lambda c: (
-                role_rank.get(c.get("role") or "other", 9),
+                0 if c.get("name") in PREFERRED_REPOS else 1,
                 -(int((c.get("commit_date") or "1970-01-01").replace("-", "")[:8]) if c.get("commit_date") else 0),
             )
         )
@@ -245,7 +245,7 @@ def write_repo_map(root: Path, profiles: list[dict], surfaces: dict[str, list[di
         "# Repo map (generated)",
         "",
         f"Generated {date.today().isoformat()} by `scripts/repo_profile.py`. "
-        "Product repos beat mocks on overlapping surfaces; fresher commit wins ties within a role.",
+        "Product repos beat mocks on overlapping surfaces; `experiences` wins any surface it covers; fresher commit wins other ties within a role.",
         "",
         "## Repos",
         "",

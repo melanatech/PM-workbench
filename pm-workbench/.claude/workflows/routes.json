@@ -1,5 +1,12 @@
 {
   "_note": "Single source of truth for the routers. model = what the runner subagent is dispatched on. Edit a workflow's model here, not in its file. See .claude/workflows/_protocol.md.",
+  "_cursor_models_note": "Cursor model id for each model tier. scripts/render_cursor_agents.py uses it to pin .cursor/agents/*.md. Change an id here when the editor's model list changes.",
+  "cursor_models": {
+    "opus": "claude-opus-5-5-medium",
+    "sonnet": "claude-sonnet-5-5-high",
+    "haiku": "claude-4.5-haiku-thinking",
+    "inherit": "inherit"
+  },
   "clusters": {
     "capture": {
       "meeting-closeout": {

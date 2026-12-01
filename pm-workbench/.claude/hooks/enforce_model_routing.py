@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""PreToolUse (Task|Agent): model routing is a requirement, not a recommendation.
+
+Every subagent a chat starts must run on a routed model. A call is blocked when:
+  * it names no model and its agent file pins none (it would inherit the chat's model, often Opus);
+  * it names fable or mythos (never);
+  * it is `fork` (a fork always runs on the parent's model and cannot be routed);
+  * it is `workflow-runner` for a workflow that routes.json puts on another model;
+  * it asks for opus without a reason on file: only an agent file that pins opus, a workflow routed to
+    opus (or a Deep run, which the router approved with a usage estimate), or a PM-granted exception in
+    state/model-exceptions.json ({"opus_until": "<ISO time>", "fork_until": "<ISO time>", "reason": "..."}).
+Pick haiku for reading, extracting, formatting and bulk writing; sonnet for judgment and drafting.
+Every decision is appended to state/hooks/model-routing-log.jsonl. An internal error fails open (exit 0).
+"""
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(__file__))
+from _common import block, payload, root  # noqa: E402
+
+TIERS = ("haiku", "sonnet", "opus")
+HOW = ("Set `model:` on the Agent call: `haiku` for reading, extracting, formatting, bulk writing; "
+       "`sonnet` for judgment and drafting. Opus is only for prd-package, strategy-refresh, "
+       "experiment-package, a Deep run the PM approved, or a PM-granted exception in state/model-exceptions.json.")
+OPUS_ESTIMATE = ("To use Opus here: tell the PM what the agent will do and this estimate, then wait for a yes. "
+                 "Estimate: at list price Opus costs about 2x Sonnet and about 40x Haiku per token, and a long agent "
+                 "that rereads large files multiplies that; N parallel agents cost about N times one. "
+                 "On a yes, write {\"opus_until\": \"<ISO time, a few hours out>\", \"reason\": \"...\"} to "
+                 "state/model-exceptions.json and call again.")
+
+
+def tier(model):
+    m = (model or "").lower()
+    if "fable" in m or "mythos" in m:
+        return "fable"
+    for t in TIERS:
+        if t in m:
+            return t
+    return ""
+
+
+def agent_model(base, name):
+    """Model pinned in the agent's file: project agents first, then the user's own ~/.claude/agents."""
+    home = Path(os.environ.get("HOME") or os.path.expanduser("~"))
+    for folder in (base / ".claude" / "agents", home / ".claude" / "agents"):
+        try:
+            head = (folder / f"{name}.md").read_text(encoding="utf-8").split("---")[1]
+        except (OSError, IndexError):
+            continue
+        found = re.search(r"^model:\s*(\S+)", head, re.M)
+        return tier(found.group(1)) if found else ""
+    return ""
+
+
+def route_for(base, prompt):
+    """(workflow, routed tier) for the workflow file the prompt names, else ("", "")."""
+    try:
+        clusters = json.loads((base / ".claude" / "workflows" / "routes.json").read_text(encoding="utf-8"))["clusters"]
+    except (OSError, ValueError, KeyError):
+        return "", ""
+    named = {}
+    for items in clusters.values():
+        for name, spec in items.items():
+            named[name] = tier(spec.get("model"))
+    hits = [(prompt.find(f"workflows/{n}.md"), n) for n in named if f"workflows/{n}.md" in prompt]
+    if not hits:
+        return "", ""
+    name = min(hits)[1]
+    return name, named[name]
+
+
+def exception_active(base, key):
+    try:
+        data = json.loads((base / "state" / "model-exceptions.json").read_text(encoding="utf-8"))
+        until = datetime.fromisoformat(str(data.get(key)).replace("Z", "+00:00"))
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) < until
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def log(base, entry):
+    try:
+        folder = base / "state" / "hooks"
+        folder.mkdir(parents=True, exist_ok=True)
+        row = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), **entry}
+        with (folder / "model-routing-log.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def decide(base, tool_input):
+    """(allowed, reason, effective_tier)"""
+    kind = tool_input.get("subagent_type") or "general-purpose"
+    asked = tool_input.get("model")
+    prompt = str(tool_input.get("prompt") or "")
+    if kind == "fork":
+        if exception_active(base, "fork_until"):
+            return True, "fork allowed by a PM exception", ""
+        return False, "`fork` always runs on the parent chat's model and cannot be routed. Start a named agent or `general-purpose` with an explicit model instead. " + HOW, ""
+    if asked and not tier(asked):
+        return False, f"model `{asked}` is not a routed model (use haiku, sonnet or opus). " + HOW, ""
+    effective = tier(asked) if asked else agent_model(base, kind)
+    if effective == "fable":
+        return False, "fable/mythos models are never used. Opus is the ceiling.", effective
+    if not effective:
+        return False, f"`{kind}` names no model and its agent file pins none, so it would inherit this chat's model. " + HOW, effective
+    if kind == "workflow-runner":
+        workflow, routed = route_for(base, prompt)
+        deep = re.search(r"execution mode:\s*\**deep", prompt, re.I) is not None
+        if routed and effective != routed and not (deep and effective == "opus"):
+            return False, f"workflow `{workflow}` is routed to {routed} in routes.json; this call asks for {effective}. Dispatch the runner with model: {routed}.", effective
+    if effective == "opus":
+        pinned = agent_model(base, kind) == "opus" and kind != "workflow-runner"
+        _, routed = route_for(base, prompt) if kind == "workflow-runner" else ("", "")
+        deep = re.search(r"execution mode:\s*\**deep", prompt, re.I) is not None
+        if not (pinned or routed == "opus" or (kind == "workflow-runner" and deep) or exception_active(base, "opus_until")):
+            return False, "opus is not routed for this work. " + HOW + " " + OPUS_ESTIMATE, effective
+    return True, "ok", effective
+
+
+def main():
+    try:
+        data = payload()
+        tool_input = data.get("tool_input") or {}
+        if not isinstance(tool_input, dict) or "prompt" not in tool_input:
+            sys.exit(0)
+        base = Path(root())
+        allowed, reason, effective = decide(base, tool_input)
+        log(base, {"allowed": allowed, "subagent_type": tool_input.get("subagent_type") or "general-purpose",
+                   "model_param": tool_input.get("model") or "", "effective": effective,
+                   "description": str(tool_input.get("description") or "")[:80], "reason": reason[:160]})
+        if not allowed:
+            block("MODEL ROUTING (required): " + reason)
+    except SystemExit:
+        raise
+    except Exception as exc:  # fail open: a broken hook must not stop the work
+        sys.stderr.write(f"[workbench hook] enforce_model_routing skipped: {exc}\n")
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

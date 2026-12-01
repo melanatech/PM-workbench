@@ -21,15 +21,23 @@ sys.path.insert(0, os.path.dirname(__file__))
 from _common import payload, root  # noqa: E402
 
 PM_BRAIN = "reference/context/pm-brain.md"
+SETTLED_FACTS = "reference/context/settled-facts.md"
+STANDING_FILES = (PM_BRAIN, SETTLED_FACTS)
 MARKER = "[STANDING RULES"
-MAX_RULES_CHARS = 9000
+MAX_RULES_CHARS = 12000
 
 
 def read_rules(workspace: Path) -> tuple[str, str]:
-    try:
-        text = (workspace / PM_BRAIN).read_text(encoding="utf-8").strip()
-    except OSError:
-        return "", ""
+    """How the PM thinks (pm-brain) plus the product facts and decisions they settled."""
+    parts = []
+    for name in STANDING_FILES:
+        try:
+            text = (workspace / name).read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            parts.append(f"<!-- {name} -->\n{text}")
+    text = "\n\n".join(parts)
     if not text:
         return "", ""
     return text[:MAX_RULES_CHARS], hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
@@ -38,7 +46,7 @@ def read_rules(workspace: Path) -> tuple[str, str]:
 def build(text: str, version: str) -> str:
     return "\n".join(
         [
-            f"{MARKER} from {PM_BRAIN}, read at dispatch, version {version}]",
+            f"{MARKER} from {' and '.join(STANDING_FILES)}, read at dispatch, version {version}]",
             "These are the PM's saved rules. Apply each one that governs the file you write or the "
             "text you draft. If the task brief conflicts with one of them, do not choose silently: "
             "follow the rule and name the conflict in your result.",

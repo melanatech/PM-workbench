@@ -24,6 +24,16 @@ DESIGN_BASELINES_DIRNAME = "design-baselines"
 
 DESIGN_SCRIPT = "scripts/check_design_preserved.py"
 NUMBER_SCRIPT = "scripts/check_number_consistency.py"
+VOICE_SCRIPT = "scripts/check_voice.py"
+
+# Team-facing prose paths that must pass the voice gate (matches scripts/check_voice.py).
+VOICE_PREFIXES = (
+    "outputs/prds/",
+    "outputs/external/",
+    "outputs/weekly/",
+    "outputs/strategy/",
+    "drafts/",
+)
 
 # Stable phrases required in Task prompts that edit shared artifacts.
 DESIGN_HEADER_PHRASE = "Keep its design, CSS, markup structure"
@@ -121,6 +131,44 @@ def log_decision(root: Path, entry: dict[str, Any]) -> None:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+# Payload spike: ids, model, and type fields only. Never task text, prompts, or file content.
+_PAYLOAD_SCALARS = (
+    "hook_event_name", "cursor_version", "conversation_id", "session_id",
+    "parent_conversation_id", "child_conversation_id", "subagent_id", "subagent_type",
+    "subagent_model", "model", "model_id", "is_parallel_worker", "is_background_agent",
+    "composer_mode", "status", "loop_count", "tool_name", "tool_call_id", "tool_use_id",
+    "parent_tool_call_id", "generation_id",
+)
+_TOOL_INPUT_SCALARS = ("subagent_type", "model", "run_in_background", "resume", "readonly", "namespace", "toolName")
+
+
+def log_payload_keys(root: Path, hook: str, payload: dict[str, Any]) -> None:
+    """Append payload keys plus id/model/type values to state/hooks/payload-keys.jsonl."""
+    try:
+        row: dict[str, Any] = {"ts": utc_now(), "hook": hook, "keys": sorted(payload.keys())}
+        for k in _PAYLOAD_SCALARS:
+            v = payload.get(k)
+            if v is not None and not isinstance(v, (dict, list)):
+                row[k] = v
+        ti = payload.get("tool_input")
+        if isinstance(ti, dict):
+            row["tool_input_keys"] = sorted(ti.keys())
+            for k in _TOOL_INPUT_SCALARS:
+                if k in ti and not isinstance(ti[k], (dict, list)):
+                    row[f"tool_input.{k}"] = ti[k]
+            args = ti.get("arguments")
+            if isinstance(args, dict):
+                row["tool_input.arguments_keys"] = sorted(args.keys())
+                for k in _TOOL_INPUT_SCALARS:
+                    if k in args and not isinstance(args[k], (dict, list)):
+                        row[f"tool_input.arguments.{k}"] = args[k]
+        ensure_state_dir(root)
+        with (root / "state" / "hooks" / "payload-keys.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - logging must never break a gate
+        pass
+
+
 def load_status(root: Path) -> dict[str, Any]:
     ensure_state_dir(root)
     path = root / "state" / "hooks" / "gate-status.json"
@@ -200,8 +248,32 @@ def is_shared_artifact(rel_path: str, config: dict[str, Any]) -> bool:
     return _match_any(under, includes)
 
 
-def is_claim_checked(rel_path: str, config: dict[str, Any]) -> bool:
-    """outputs/**/*.md deliverables that get the claim-table check (see shared-artifacts.json)."""
+# A fenced Jira paste block (Summary: near the opening fence). These files under
+# outputs/roadmap-grooming/ are working drafts, not deliverables.
+_TICKET_PASTE_RE = re.compile(
+    r"```[^\n]*\n(?:[^\n]*\n){0,15}?Summary\s*:",
+    re.I,
+)
+
+
+def is_roadmap_ticket_paste(rel_path: str, text: str) -> bool:
+    """Ticket-draft paste blocks under outputs/roadmap-grooming/ are not claim-checked."""
+    rel = rel_path.replace("\\", "/").lstrip("./")
+    if "/outputs/" in f"/{rel}" and not rel.startswith("outputs/"):
+        rel = rel[rel.find("outputs/") :]
+    if not rel.startswith("outputs/roadmap-grooming/") or not rel.endswith(".md"):
+        return False
+    return _TICKET_PASTE_RE.search(text or "") is not None
+
+
+def is_claim_checked(
+    rel_path: str, config: dict[str, Any], root: Path | None = None
+) -> bool:
+    """outputs/**/*.md deliverables that get the claim-table check (see shared-artifacts.json).
+
+    Ticket-draft paste blocks under outputs/roadmap-grooming/ are working drafts
+    for the tracker and are not scanned.
+    """
     cc = config.get("claim_check") or {}
     rel = rel_path.replace("\\", "/").lstrip("./")
     if "/outputs/" in f"/{rel}" and not rel.startswith("outputs/"):
@@ -212,7 +284,16 @@ def is_claim_checked(rel_path: str, config: dict[str, Any]) -> bool:
     excludes = cc.get("exclude_globs") or []
     if excludes and _match_any(under, excludes):
         return False
-    return _match_any(under, cc.get("include_globs") or [])
+    if not _match_any(under, cc.get("include_globs") or []):
+        return False
+    if root is not None and rel.startswith("outputs/roadmap-grooming/"):
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        if is_roadmap_ticket_paste(rel, text):
+            return False
+    return True
 
 
 def ledger_path_for(artifact: Path, root: Path, config: dict[str, Any]) -> Path | None:
@@ -334,11 +415,11 @@ def run_design_check(root: Path, artifact: Path) -> tuple[str, str]:
 
 def run_number_check(root: Path, artifact: Path, config: dict[str, Any]) -> tuple[str, str]:
     """Return (status, message). Fail closed if script missing."""
+    if not artifact_has_numbers(artifact):
+        return "skipped", "no report-like numbers detected in artifact"
     script = root / NUMBER_SCRIPT
     if not script.is_file():
         return "fail", "number check not installed"
-    if not artifact_has_numbers(artifact):
-        return "skipped", "no report-like numbers detected in artifact"
     ledger = ledger_path_for(artifact, root, config)
     if ledger is None or not ledger.is_file():
         expected = (
@@ -360,6 +441,347 @@ def run_number_check(root: Path, artifact: Path, config: dict[str, Any]) -> tupl
     return "fail", out[:2000]
 
 
+def is_voice_checked(rel: str) -> bool:
+    """True when the path is team-facing prose that scripts/check_voice.py covers."""
+    path = rel.replace("\\", "/").lstrip("./")
+    suffix = Path(path).suffix.lower()
+    if suffix not in {".md", ".html", ".htm", ".txt"}:
+        return False
+    return any(path.startswith(prefix) for prefix in VOICE_PREFIXES)
+
+
+def run_voice_check(root: Path, artifact: Path) -> tuple[str, str]:
+    """Return (status, message). Uses --patterns-only so the hook is deterministic.
+
+    Status is ``phrase-pass`` when the phrase list clears (model judge not run),
+    ``not-run`` when the model judge could not run, ``fail`` on pattern hits,
+    and never plain ``pass`` for a patterns-only result. Design and number
+    gates do not judge prose.
+    """
+    rel = rel_to_root(artifact, root)
+    if not is_voice_checked(rel):
+        return "n/a", "phrase check only for team-facing drafts"
+    script = root / VOICE_SCRIPT
+    if not script.is_file():
+        return "fail", "voice check not installed (scripts/check_voice.py missing)"
+    if not artifact.is_file():
+        return "fail", f"artifact missing: {artifact}"
+    proc = subprocess.run(
+        [sys.executable, str(script), "--patterns-only", "--root", str(root), str(artifact)],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+    )
+    out = (proc.stdout or "") + (proc.stderr or "")
+    out = out.strip() or f"exit {proc.returncode}"
+    first = out.splitlines()[0] if out else ""
+    if proc.returncode != 0:
+        return "fail", out[:2000]
+    if first.startswith("phrase check passed"):
+        return "phrase-pass", first
+    if first.startswith("voice judge did not run"):
+        return "not-run", first
+    # Patterns-only must not record a full voice pass.
+    return "phrase-pass", first or "phrase check passed (model voice judge not run)"
+
+
+REVIEWER_TYPE = "draft-reviewer"
+REVIEWER_FILE = "agents/draft-reviewer.md"
+REVIEWS_KEY = "draft_reviews"
+
+
+def is_draft_review(payload: dict[str, Any]) -> bool:
+    """The reviewer agent, or a general worker told to follow its file (chats that predate the agent)."""
+    if payload.get("subagent_type") == REVIEWER_TYPE:
+        return True
+    return REVIEWER_FILE in (payload.get("task") or "")
+
+
+def needs_draft_review(rel: str, root: Path | None = None) -> bool:
+    """Output kinds a person reads (per .claude/output-kinds.json); sidecars and machine files are skipped."""
+    if root is not None:
+        return bool(gate_scope(root, rel)["review"])
+    return is_voice_checked(rel) and "number-ledger" not in Path(rel).name
+
+
+def mark_reviewed(root: Path, session_id: str | None, task: str = "") -> list[str]:
+    """Record the reviewed drafts' current bytes.
+
+    Only drafts the reviewer was given (their path appears in the task) are
+    marked. A task that names none of the session's drafts marks them all.
+    """
+    if not session_id:
+        return []
+    status = load_status(root)
+    arts = ((status.get("sessions") or {}).get(session_id) or {}).get("artifacts") or {}
+    reviews = status.setdefault(REVIEWS_KEY, {})
+    candidates = [rel for rel in arts if needs_draft_review(rel, root) and (root / rel).is_file()]
+    named = [rel for rel in candidates if rel in (task or "")]
+    marked = []
+    for rel in named or candidates:
+        reviews[rel] = file_hash(root / rel)
+        marked.append(rel)
+    save_status(root, status)
+    return marked
+
+
+def reviews_pending(root: Path, session_id: str | None) -> list[tuple[str, str]]:
+    """(path, current hash) for drafts edited in the session since their last draft review."""
+    if not session_id:
+        return []
+    status = load_status(root)
+    arts = ((status.get("sessions") or {}).get(session_id) or {}).get("artifacts") or {}
+    reviews = status.get(REVIEWS_KEY) or {}
+    pending = []
+    for rel in arts:
+        path = root / rel
+        if not path.is_file() or not needs_draft_review(rel, root):
+            continue
+        current = file_hash(path)
+        if reviews.get(rel) != current:
+            pending.append((rel, current))
+    return pending
+
+
+def failure_lines(failures: list[dict[str, Any]]) -> list[str]:
+    """One line per failing file: path, kind, which checks fail, and their messages."""
+    lines = []
+    for f in failures:
+        msgs = "; ".join(f.get("messages") or []) or "(no detail)"
+        failing = [k for k in ("design", "number", "claims", "rules", "labels", "result", "kit")
+                   if f.get(k) not in (None, "n/a", "pass", "new", "skipped")]
+        kind = f" ({f['kind']})" if f.get("kind") else ""
+        lines.append(f"- `{f.get('path')}`{kind}: {f.get('fail_reason')}; failing: "
+                     f"{', '.join(failing) or 'see detail'}; {msgs}")
+    return lines
+
+
+def review_instructions(paths: list[str]) -> str:
+    if not paths:
+        return ""
+    return (
+        "Draft review: before the PM sees these drafts, dispatch the `draft-reviewer` subagent "
+        "(if that type is not offered, a general subagent told to follow "
+        "`.claude/agents/draft-reviewer.md`) once per file: " + ", ".join(f"`{p}`" for p in paths) + ". In the prompt, give "
+        "the file path, the earlier version's path if you kept one, every instruction the PM "
+        "gave about this draft in this chat (verbatim, oldest first), the template or workflow "
+        "it follows, and the audience. Fix each finding that holds. In the reply, name any "
+        "finding you did not apply and why.\n"
+    )
+
+
+GATE_FIX_STEPS = (
+    "Fix each failing check, then continue. `design:` restore the page's design "
+    "(`python3 scripts/check_design_preserved.py <path>`); only the PM's explicit ask accepts a redesign "
+    "(`python3 scripts/accept_design_baseline.py <path>`). `number:` every number traces to "
+    "`<artifact-stem>-number-ledger.md` (`python3 scripts/check_number_consistency.py --ledger <ledger> <artifact>`), "
+    "and the ledger cites real results. `claims:` check each person or absence claim against the source and "
+    "cite it in the sentence (or, on a sidecar kind, in the ledger or `.sources.md`); never a claim table. "
+    "`rules:` a settled product rule (`reference/context/product-rules.json`) is broken; fix the line. "
+    "`labels:` replace workspace labels with plain words. `result:` the saved file is an error, a setup log, "
+    "or empty; rerun the query and do not cite it. `kit:` the public kit stays generic "
+    "(`python3 scripts/check_kit_generic.py <path>`). A file's checks come from its kind: "
+    "`python3 scripts/output_kinds.py classify <path>`.\n"
+)
+
+
+def run_kit_check(root: Path, path: Path) -> tuple[str, str]:
+    """Public-kit files (reached through the live symlinks) must not name private context.
+
+    Returns ("n/a", "") for files outside the kit or gitignored there.
+    """
+    kit = (root / ".claude").resolve().parent
+    script_dir = kit / "scripts"
+    if not (script_dir / "check_kit_generic.py").is_file():
+        return "n/a", ""
+    try:
+        full = path.resolve()
+        full.relative_to(kit.parent if (kit.parent / ".git").exists() else kit)
+    except ValueError:
+        return "n/a", ""
+    if not full.is_file():
+        return "n/a", ""
+    if str(script_dir) not in sys.path:
+        sys.path.insert(0, str(script_dir))
+    try:
+        import check_kit_generic as ckg  # type: ignore
+    except Exception as exc:  # fail open
+        return "n/a", f"kit check unavailable: {exc}"
+    if subprocess.run(["git", "check-ignore", "-q", str(full)], cwd=str(ckg.REPO)).returncode == 0:
+        return "n/a", ""
+    hits = ckg.scan([full])
+    if not hits:
+        return "pass", ""
+    return "fail", "; ".join(hits[:10]) + ". " + ckg.FIX
+
+
+KINDS_TABLE = ".claude/output-kinds.json"
+KINDS_MODULE = "scripts/output_kinds.py"
+_TEXT_SUFFIXES = {".md", ".html", ".htm", ".txt"}
+
+
+def _load_module(path: Path, name: str):
+    if not path.is_file():
+        return None
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    except Exception:  # fail open to the folder scopes
+        sys.modules.pop(name, None)
+        return None
+    return module
+
+
+def output_kinds(root: Path):
+    """scripts/output_kinds.py when the workspace has a kinds table, else None."""
+    if not (root / KINDS_TABLE).is_file():
+        return None
+    return _load_module(root / KINDS_MODULE, "_pmw_output_kinds")
+
+
+def gate_scope(root: Path, rel: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Which gates a file gets, from its output kind (.claude/output-kinds.json).
+
+    Without a kinds table, falls back to the folder scopes in shared-artifacts.json.
+    numbers is "required" (ledger must exist when the file has numbers),
+    "if_ledger" (checked when a ledger exists) or "off"; claims is "inline",
+    "sidecar" or "off".
+    """
+    config = config if config is not None else load_config(root)
+    suffix = Path(rel).suffix.lower()
+    scope: dict[str, Any] = {"kind": None, "warn": "", "design": False, "numbers": "off",
+                             "claims": "off", "review": False, "rules": False,
+                             "labels": False, "result": False}
+    module = output_kinds(root)
+    if module is not None:
+        kind = module.classify(root, rel)
+        if kind is None:
+            return scope
+        numbers = kind.checks.get("numbers") or "off"
+        scope.update(
+            kind=kind.id,
+            warn=kind.warn,
+            design=kind.has("design_preserved") and suffix in {".html", ".htm"},
+            numbers=("required" if numbers is True else numbers) if suffix in _TEXT_SUFFIXES else "off",
+            claims=kind.claims if suffix == ".md" else "off",
+            review=kind.has("review") and suffix in _TEXT_SUFFIXES,
+            rules=kind.has("product_rules") and suffix in _TEXT_SUFFIXES,
+            labels=kind.has("labels") and suffix in _TEXT_SUFFIXES,
+            result=kind.has("result_real"),
+        )
+    else:
+        shared = is_shared_artifact(rel, config)
+        scope.update(
+            design=shared and suffix in {".html", ".htm"},
+            numbers="required" if shared else "off",
+            claims="inline" if is_claim_checked(rel, config) else "off",
+            review=is_voice_checked(rel) and "number-ledger" not in Path(rel).name,
+        )
+    if scope["claims"] != "off":
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        if is_roadmap_ticket_paste(rel, text):
+            scope["claims"] = "off"
+    return scope
+
+
+def gated(scope: dict[str, Any]) -> bool:
+    return bool(scope["design"] or scope["numbers"] != "off" or scope["claims"] != "off"
+                or scope["review"] or scope["rules"] or scope["labels"] or scope["result"])
+
+
+def run_rules_check(root: Path, artifact: Path) -> tuple[str, str]:
+    """Standing product rules (reference/context/product-rules.json)."""
+    module = output_kinds(root)
+    if module is None:
+        return "n/a", ""
+    rules = module.load_rules(root)
+    if not rules:
+        return "n/a", "no product rules file"
+    try:
+        text = artifact.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return "fail", f"unreadable: {exc}"
+    hits = module.product_rule_hits(text, rules)
+    if not hits:
+        return "pass", ""
+    return "fail", "; ".join(f"line {h.line} ({h.rule}): {h.message} — \"{h.text}\"" for h in hits[:8])
+
+
+def run_result_check(root: Path, artifact: Path) -> tuple[str, str]:
+    """A saved query result that is an error, a setup log, or empty."""
+    module = output_kinds(root)
+    if module is None:
+        return "n/a", ""
+    problems = module.result_problems(artifact, named_ok=True)
+    return ("fail", "; ".join(problems)) if problems else ("pass", "")
+
+
+def run_label_check(root: Path, artifact: Path) -> tuple[str, str]:
+    """Workspace labels (register ids, workspace paths, provenance tags, internal aliases)."""
+    claude_hooks = root / ".claude" / "hooks"
+    # That checker imports its own `_common`; this process already holds the Cursor one under that name.
+    ours = sys.modules.pop("_common", None)
+    sys.path.insert(0, str(claude_hooks))
+    try:
+        module = _load_module(claude_hooks / "check_external_artifact.py", "_pmw_external")
+    finally:
+        sys.path.remove(str(claude_hooks))
+        sys.modules.pop("_common", None)
+        if ours is not None:
+            sys.modules["_common"] = ours
+    if module is None:
+        return "n/a", "label check unavailable"
+    try:
+        text = artifact.read_text(encoding="utf-8", errors="replace")
+        phrases = module.blocking_phrases(module.load_aliases(root))
+    except Exception:
+        phrases = []
+        try:
+            text = artifact.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return "fail", f"unreadable: {exc}"
+    hits = module.find_banned(text, phrases)
+    if not hits:
+        return "pass", ""
+    return "fail", "workspace labels a reader would not know: " + ", ".join(hits[:12])
+
+
+def sidecar_text(artifact: Path, root: Path, config: dict[str, Any]) -> str:
+    """The number ledger and .sources.md next to a file, where its sources live."""
+    parts = []
+    for side in (ledger_path_for(artifact, root, config),
+                 artifact.with_name(artifact.stem + ".sources.md"),
+                 artifact.with_name("sources.md")):
+        if side is not None and side.is_file():
+            try:
+                parts.append(side.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
+    return "\n".join(parts)
+
+
+def run_claims_check(root: Path, artifact: Path, mode: str, config: dict[str, Any]) -> tuple[str, str]:
+    try:
+        text = artifact.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return "fail", f"unreadable: {exc}"
+    side = sidecar_text(artifact, root, config) if mode == "sidecar" else None
+    verdict = claims_verdict(text, root, mode="file", sidecar=side)
+    if verdict["ok"]:
+        return ("pass" if verdict["flagged"] else "n/a"), ""
+    where = "in the sentence, the number ledger, or the .sources.md sidecar" if mode == "sidecar" else "in the sentence"
+    return "fail", f"{verdict['table']} (cite it {where}); found {verdict['found']}"
+
+
 def record_gate(
     root: Path,
     payload: dict[str, Any],
@@ -368,6 +790,12 @@ def record_gate(
     number: str,
     messages: list[str],
     claims: str = "n/a",
+    kit: str = "n/a",
+    voice: str = "n/a",
+    rules: str = "n/a",
+    labels: str = "n/a",
+    result: str = "n/a",
+    kind: str | None = None,
 ) -> dict[str, Any]:
     status = load_status(root)
     rel = rel_to_root(artifact, root)
@@ -387,17 +815,30 @@ def record_gate(
     # Design: pass / n/a / new are ok. skipped is a FAIL for shared HTML
     # (no prior version must be recorded as new, not skipped).
     # Number: skipped/n/a remain non-blocking for that dimension.
+    # Voice: pass = model judge passed; phrase-pass = patterns-only cleared;
+    # not-run = model judge unavailable (does not block save); n/a = out of
+    # scope. fail blocks ready (heavy AI speak / contrast tics). Never treat
+    # phrase-pass as a full voice pass.
     design_ok = design in {"pass", "n/a", "new"}
     number_ok = number in {"pass", "skipped", "n/a"}
     claims_ok = claims in {"pass", "n/a"}
-    both_pass = design_ok and number_ok and claims_ok
+    kit_ok = kit in {"pass", "n/a"}
+    voice_ok = voice in {"pass", "n/a", "phrase-pass", "not-run"}
+    extra_ok = all(s in {"pass", "n/a"} for s in (rules, labels, result))
+    both_pass = design_ok and number_ok and claims_ok and kit_ok and voice_ok and extra_ok
     record = {
         "path": rel,
+        "kind": kind,
         "mtime": mtime,
         "hash": digest,
         "design": design,
         "number": number,
         "claims": claims,
+        "kit": kit,
+        "voice": voice,
+        "rules": rules,
+        "labels": labels,
+        "result": result,
         "timestamp": utc_now(),
         "messages": messages,
         "session_id": session_id,
@@ -412,6 +853,65 @@ def record_gate(
     status.setdefault("files", {})[rel] = record
     save_status(root, status)
     return record
+
+
+def recheck_file(root: Path, path: Path, session_id: str | None) -> dict[str, Any] | None:
+    """Run the same gates afterFileEdit runs and record the result.
+
+    Returns the new record, or None when the file is not gated.
+    """
+    return run_gates(root, path, {"conversation_id": session_id} if session_id else {})
+
+
+def run_gates(root: Path, path: Path, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Run every gate the file's output kind calls for and record the result.
+
+    Returns the record, or None when the file is not gated.
+    """
+    config = load_config(root)
+    rel = rel_to_root(path, root)
+    scope = gate_scope(root, rel, config)
+    kit_status, kit_msg = run_kit_check(root, path)
+    if not gated(scope) and kit_status == "n/a":
+        return None
+    results: dict[str, tuple[str, str]] = {"kit": (kit_status, kit_msg)}
+    results["design"] = run_design_check(root, path) if scope["design"] else ("n/a", "")
+    if scope["numbers"] == "off":
+        results["number"] = ("n/a", "")
+    elif scope["numbers"] == "if_ledger" and not (ledger_path_for(path, root, config) or root / ".none").is_file():
+        results["number"] = ("skipped", "no number ledger; this kind is checked only when one exists")
+    else:
+        results["number"] = run_number_check(root, path, config)
+        module = output_kinds(root)
+        ledger = ledger_path_for(path, root, config)
+        bad = module.cited_bad_results(root, ledger) if module and ledger and ledger.is_file() else []
+        if bad:
+            results["number"] = ("fail", "the ledger cites saved files that are not results: " + "; ".join(bad[:5]))
+    results["voice"] = run_voice_check(root, path) if scope["review"] else ("n/a", "")
+    results["claims"] = run_claims_check(root, path, scope["claims"], config) if scope["claims"] != "off" else ("n/a", "")
+    results["rules"] = run_rules_check(root, path) if scope["rules"] else ("n/a", "")
+    results["labels"] = run_label_check(root, path) if scope["labels"] else ("n/a", "")
+    results["result"] = run_result_check(root, path) if scope["result"] else ("n/a", "")
+    messages = [f"{name}: {msg}" for name, (status, msg) in results.items() if status == "fail"]
+    messages += [f"{name}={status}: {msg}" for name, (status, msg) in results.items()
+                 if status not in {"fail", "n/a", "pass"} and msg]
+    if scope["warn"]:
+        messages.append(f"kind: {scope['warn']}")
+    return record_gate(
+        root,
+        payload,
+        path,
+        results["design"][0],
+        results["number"][0],
+        messages,
+        claims=results["claims"][0],
+        kit=kit_status,
+        voice=results["voice"][0],
+        rules=results["rules"][0],
+        labels=results["labels"][0],
+        result=results["result"][0],
+        kind=scope["kind"],
+    )
 
 
 def gate_failures_for_session(root: Path, session_id: str | None) -> list[dict[str, Any]]:
@@ -444,6 +944,14 @@ def gate_failures_for_session(root: Path, session_id: str | None) -> list[dict[s
             # Edited after last check without a new gate run
             reason = "hash changed since last check"
         if reason:
+            # Re-run on the current bytes before sending the agent back. The edit
+            # hook can land after stop, and a stored claims fail must not keep
+            # firing once the file is no longer a claim-checked deliverable.
+            fresh = recheck_file(root, abs_path, session_id or rec.get("session_id"))
+            if fresh is None or fresh.get("ok"):
+                return
+            rec = fresh
+            reason = "gate missing or failing"
             failures.append({**rec, "fail_reason": reason, "current_hash": current})
 
     if session_id and session_id in status.get("sessions", {}):
@@ -461,14 +969,15 @@ def gate_failures_for_session(root: Path, session_id: str | None) -> list[dict[s
 
 
 # ---------------------------------------------------------------------------
-# Claim checks (absence / assignment / person claims need a sourced claim table)
+# Claim checks. A flagged claim passes when the sentence cites a source.
+# A claim table is never the proof, and never something to write into a file or a reply.
 # ---------------------------------------------------------------------------
 
 PENDING_MAX_AGE_HOURS = 24
 
 _ABSENCE_PATTERNS = [
     r"\bno (?:existing |linked |matching |open |jira )?(?:prds?|tickets?|epics?|stor(?:y|ies)|jira (?:tickets?|issues?|epics?))\b"
-    r"(?!\s+(?:keys?|numbers?|ids?|prefix(?:es)?|titles?|links? (?:in|format))\b)",
+    r"(?!\s+(?:keys?|numbers?|ids?|prefix(?:es)?|titles?|pages?|links? (?:in|format))\b)",
     r"\b(?:needs?|needed|requires?) (?:a |an )?(?:new )?prd\b",
     r"\bprd (?:is )?(?:needed|missing|required)\b",
     r"\bmissing (?:a |the )?prd\b",
@@ -478,9 +987,8 @@ _ABSENCE_PATTERNS = [
     r"\bstale (?:tickets?|epics?|stor(?:y|ies)|prds?|pages?|docs?|status|issues?)\b",
 ]
 _ABSENCE_RE = [re.compile(p, re.I) for p in _ABSENCE_PATTERNS]
-# Files (outputs .md) get only the PRD/ticket/epic absence family: "stale" and
-# "empty description" are routine in registers and term docs.
-_FILE_ABSENCE_RE = _ABSENCE_RE[:4]
+# Documents may say there is no PRD, no ticket, or no epic. That is not a
+# missing attachment. Absence checks run on replies and worker results only.
 
 _NAME = r"@?([A-Z][a-z]+(?:[ ][A-Z][a-z]+)?)"
 _ASSIGN_RE = re.compile(
@@ -516,24 +1024,103 @@ def _strip_code(text: str) -> str:
     return re.sub(r"`[^`\n]*`", " ", text)
 
 
+# A phrase in quotation marks is being talked about, not claimed.
+_QUOTED_RE = re.compile(r"\"[^\"\n]{1,200}\"|“[^”\n]{1,200}”")
+# Draft fields, not a statement that a document is missing. A "PRD link:" line
+# (including "PRD link: none" and a parenthetical "no PRD for …") is one field.
+# A line that is only "no PRD" is the same kind of note. A sentence still counts.
+_PRD_LINK_LINE_RE = re.compile(r"PRD link\s*:", re.I)
+_BARE_NO_PRD_LINE_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?(?:\*\*)?no\s+prds?(?:\*\*)?\s*[.]?\s*$",
+    re.I,
+)
+_ISSUE_KEY_RE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
+_KEY_WINDOW = 200
+# Proof that a check happened. A ticket key on its own is not proof.
+_SOURCE_MARK_RE = re.compile(
+    r"\bJQL\b|[\w./~-]+\.(?:md|py|csv|html|tsx|ts|js|yaml|yml|json)\b|pages/\d{6,}",
+    re.I,
+)
+
+
+def _strip_quotes(text: str) -> str:
+    return _QUOTED_RE.sub(" ", text)
+
+
+def _line_at(body: str, pos: int) -> str:
+    lo = body.rfind("\n", 0, pos) + 1
+    hi = body.find("\n", pos)
+    hi = len(body) if hi == -1 else hi
+    return body[lo:hi]
+
+
+def _claim_window(body: str, start: int, end: int) -> str:
+    """The claim's line plus the next two lines, bounded around the match."""
+    lo = body.rfind("\n", 0, start) + 1
+    hi = end
+    for _ in range(3):
+        nxt = body.find("\n", hi + 1)
+        if nxt == -1:
+            hi = len(body)
+            break
+        hi = nxt
+    lo = max(lo, start - _KEY_WINDOW)
+    hi = min(len(body), max(hi, end + _KEY_WINDOW))
+    return body[lo:hi]
+
+
+def _near_keys(body: str, start: int, end: int) -> set[str]:
+    """Issue keys in the same line as the match, within a bounded window."""
+    return set(_ISSUE_KEY_RE.findall(_claim_window(body, start, end)))
+
+
+def _window_sourced(window: str) -> bool:
+    return bool(_SOURCE_MARK_RE.search(window))
+
+
 def find_claims(
-    text: str, pm_first_name: str | None = None, mode: str = "message"
+    text: str,
+    pm_first_name: str | None = None,
+    mode: str = "message",
+    sourced_keys: set[str] | None = None,
 ) -> dict[str, list[str]]:
     """Return {'absence': [...], 'people': [...], 'wrong_pm': [...]} snippets found.
 
-    mode="message" (worker results, replies) uses every pattern. mode="file"
-    (outputs .md) is narrower: PRD/ticket/epic absence, "assigned to <not the PM>",
-    and a wrong PM name.
+    mode="message" (worker results) uses every pattern. mode="reply" (the
+    coordinator's own replies) flags people and a wrong PM name, not absence:
+    a reply that says "no PRD" is usually talking about the check or the PM's
+    own decision, and worker absence claims are caught at subagentStop.
+    mode="file" (outputs .md) flags "assigned to <not the PM>"
+    and a wrong PM name. It does not flag "no PRD" or "no ticket": a document is
+    allowed to say that.
+
+    In message and reply mode, quoted phrases are ignored, and an absence claim
+    is dropped when every issue key next to it was already cited with a source
+    earlier in the same conversation (``sourced_keys``). A claim table is not a
+    source.
     """
     body = _strip_code(text)
-    out: dict[str, list[str]] = {"absence": [], "people": [], "wrong_pm": []}
     file_mode = mode == "file"
-    for rx in _FILE_ABSENCE_RE if file_mode else _ABSENCE_RE:
+    if not file_mode:
+        body = _strip_quotes(body)
+    out: dict[str, list[str]] = {"absence": [], "people": [], "wrong_pm": []}
+    for rx in ([] if mode in ("file", "reply") else _ABSENCE_RE):
         for m in rx.finditer(body):
+            line = _line_at(body, m.start())
+            if _PRD_LINK_LINE_RE.search(line) or _BARE_NO_PRD_LINE_RE.match(line):
+                continue
+            if _window_sourced(_claim_window(body, m.start(), m.end())):
+                continue
+            if not file_mode and sourced_keys:
+                keys = _near_keys(body, m.start(), m.end())
+                if keys and keys <= sourced_keys:
+                    continue
             out["absence"].append(m.group(0))
     for m in (_FILE_ASSIGN_RE if file_mode else _ASSIGN_RE).finditer(body):
         first = m.group(1).split()[0]
         if first in _NOT_NAMES or (file_mode and first == pm_first_name):
+            continue
+        if _window_sourced(_claim_window(body, m.start(), m.end())):
             continue
         out["people"].append(m.group(0).strip())
     for m in _PM_NAME_RE.finditer(body):
@@ -577,19 +1164,55 @@ def has_sourced_claim_table(text: str) -> tuple[bool, str]:
     return False, "no claim table (| Claim | Source | … |)"
 
 
-def claims_verdict(text: str, root: Path | None = None, mode: str = "message") -> dict[str, Any]:
+def sourced_text_keys(text: str) -> set[str]:
+    """Issue keys that sit next to a source marker (JQL, a file path, a page id)."""
+    body = _strip_code(text or "")
+    keys: set[str] = set()
+    for m in _ISSUE_KEY_RE.finditer(body):
+        if _window_sourced(_claim_window(body, m.start(), m.end())):
+            keys.add(m.group(0))
+    return keys
+
+
+def sourced_table_keys(text: str) -> set[str]:
+    """Issue keys cited with a source. A claim table does not count."""
+    return sourced_text_keys(text)
+
+
+def claims_verdict(
+    text: str,
+    root: Path | None = None,
+    mode: str = "message",
+    sourced_keys: set[str] | None = None,
+    sidecar: str | None = None,
+) -> dict[str, Any]:
+    """``sidecar``: text of the file's ledger or .sources.md. A person or absence
+    claim passes when the sidecar names it on a line that cites a source."""
     ident = load_identity(root)
     first = (ident.get("name") or "").split()[0] if ident.get("name") else None
-    found = find_claims(text, first, mode)
+    found = find_claims(text, first, mode, sourced_keys)
+    if sidecar:
+        sourced_lines = [line for line in sidecar.splitlines() if _window_sourced(line)]
+
+        def in_sidecar(snippet: str) -> bool:
+            names = re.findall(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)?\b", snippet)
+            names = [n for n in names if n.split()[0] not in _NOT_NAMES and n not in {"Assigned", "ASSIGNED"}]
+            probe = names[-1] if names else snippet.strip().lower()
+            return any(probe.lower() in line.lower() for line in sourced_lines)
+
+        found["people"] = [s for s in found["people"] if not in_sidecar(s)]
+        found["absence"] = [s for s in found["absence"] if not in_sidecar(s)]
     flagged = bool(found["absence"] or found["people"] or found["wrong_pm"])
-    table_ok, table_msg = has_sourced_claim_table(text)
     if found["wrong_pm"]:
         ok = False
+        note = "wrong PM name"
     elif not flagged:
         ok = True
+        note = "no unsourced claim"
     else:
-        ok = table_ok
-    return {"ok": ok, "flagged": flagged, "found": found, "table": table_msg}
+        ok = False
+        note = "claim has no source in the text"
+    return {"ok": ok, "flagged": flagged, "found": found, "table": note}
 
 
 def claims_followup_text(verdict: dict[str, Any], root: Path | None = None, who: str = "worker") -> str:
@@ -609,12 +1232,12 @@ def claims_followup_text(verdict: dict[str, Any], root: Path | None = None, who:
         )
     return (
         f"Claim check failed ({verdict['table']}). Found {'; '.join(bits)}.\n"
-        "Before this result goes to the PM: re-check each of these claims against the source "
-        "(for an absence claim, check the artifact's own links and Sources section, not one search). "
-        "Then either remove the claim or add a `## Claim table` to your final message with columns "
-        "| Claim | Source | Checked how |, where Source is a Jira key plus the JQL or issue fetch you ran, "
-        "a Confluence page id plus version, or file:line. If you cannot source a claim, write `unverified` "
-        "as its source. Never invent a person, owner, date, metric, status, or decision."
+        "Re-check each claim against the source before this goes to the PM. For an absence claim, "
+        "check the artifact's own links and Sources section, not one search. If the source does not "
+        "hold, correct or remove the sentence. If it holds, cite the source in the sentence (a Jira "
+        "key plus the JQL or issue fetch, a Confluence page id and version, or file:line). Do not add "
+        "a claim table to a file, a reply, or a worker result. Never invent a person, owner, date, "
+        "metric, status, or decision."
     )
 
 
@@ -657,6 +1280,21 @@ def add_relay_failure(root: Path, session_id: str, entry: dict[str, Any]) -> Non
     status = load_status(root)
     sess = status.setdefault("sessions", {}).setdefault(session_id or "unknown", {})
     sess.setdefault("relay_failures", []).append({"ts": utc_now(), **entry})
+    save_status(root, status)
+
+
+def get_sourced_keys(root: Path, session_id: str | None) -> set[str]:
+    status = load_status(root)
+    sess = (status.get("sessions") or {}).get(session_id or "") or {}
+    return set(sess.get("sourced_keys") or [])
+
+
+def add_sourced_keys(root: Path, session_id: str | None, keys: set[str]) -> None:
+    if not keys:
+        return
+    status = load_status(root)
+    sess = status.setdefault("sessions", {}).setdefault(session_id or "unknown", {})
+    sess["sourced_keys"] = sorted(set(sess.get("sourced_keys") or []) | keys)
     save_status(root, status)
 
 

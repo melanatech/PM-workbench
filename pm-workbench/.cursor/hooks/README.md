@@ -6,7 +6,7 @@ These hooks mechanically enforce workbench rules on shared artifacts and externa
 
 | Event | Script | Behavior |
 |---|---|---|
-| `afterFileEdit` | `after_file_edit.py` | After Write/StrReplace on a **shared artifact**, runs HTML design check and number-consistency check. On any other `outputs/**/*.md` (see `claim_check` in `shared-artifacts.json`), runs the claim check: a missing-PRD/ticket/epic claim, "assigned to <not the PM>", or a wrong PM name needs a `| Claim | Source |` table. Records pass/fail in `state/hooks/gate-status.json` under the editing conversation (a worker's own id when a worker edits). |
+| `afterFileEdit` | `after_file_edit.py` | After Write/StrReplace on an output, runs the checks its **output kind** calls for (`.claude/output-kinds.json`): design, numbers, claims (inline or sidecar), product rules, labels, saved-result checks, and marks it for draft review. The claim check flags "assigned to <not the PM>" or a wrong PM name; a document may say there is no PRD or no ticket, and a claim table is not proof. Records pass/fail in `state/hooks/gate-status.json` under the editing conversation (a worker's own id when a worker edits). |
 | `stop` | `stop_gate.py` | Sends the agent back (`followup_message`) when a file recorded for this conversation is failing or changed since its last pass, when a worker's failing file or unsourced claim was filed here by `subagentStop`, or when an earlier reply here was flagged by `afterAgentResponse`. `loop_limit` is 3; on the last loop the agent must report the failure to the PM plainly. Does not fire on turns started by a subagent-completion notice. |
 | `preToolUse` | `dispatch_inject.py` | Prepends the dispatch block (the PM's identity from `pm-identity.json`, workflow-read instruction, AGENTS.md dispatch header, number gate, claim-table rule) to a Task prompt via `updated_input`. **Does not fire for Tasks dispatched through `CallDynamicTool`** (verified 2026-11-02), so coordinators reference `.cursor/hooks/dispatch-block.md` instead (rule in `.cursor/rules/workbench.mdc`). Regenerate that file with `.cursor/hooks/dispatch_inject.py --write-block` after editing `pm-identity.json`. |
 | `subagentStart` | `subagent_start.py` | Log-only. Records whether a shared-edit Task carried the header + number gate and whether the dispatch block was referenced. Always allows. |
@@ -28,7 +28,7 @@ Copy `pm-identity.example.json` to `pm-identity.json` in this folder and fill in
 
 ## Shared artifact patterns
 
-Edit `.cursor/hooks/shared-artifacts.json` to change what counts as shareable under `outputs/`.
+Which checks a file gets comes from its kind in `.claude/output-kinds.json`, plus workspace patterns in `reference/context/output-kinds.local.json` (`python3 scripts/output_kinds.py classify <path>`). `.cursor/hooks/shared-artifacts.json` still holds ledger overrides, and it is the fallback scope when a workspace has no kinds table.
 
 Included by default:
 
@@ -49,6 +49,8 @@ Example: `outputs/strategy/2026-10-26/interactive-reports-first-readout.html` pa
 Optional overrides live in `ledger_by_artifact` in the config (map artifact path → ledger path, both relative to the project root). Share packs that reuse one ledger (HTML + Slack draft) must list each share path there.
 
 **Gate sources:** the ledger’s `## Gate sources` section lists saved-result CSV/MD paths. `check_number_consistency.py --ledger <ledger> <artifact>` loads those automatically — same invocation for hooks and manual runs. Extra CLI `--source` flags still append; they are not required when the section is complete.
+
+**Draft review:** kinds with `review` need a `draft-reviewer` pass after each change before stop allows the turn; the reviewer marks only the files named in its task. `scripts/check_voice.py --patterns-only` runs too, but its phrase hits are hints for the reviewer and never fail a draft.
 
 ### Subagent detector (log-only since 2026-11-02)
 

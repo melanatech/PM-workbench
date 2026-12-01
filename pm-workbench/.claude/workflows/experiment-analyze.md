@@ -3,9 +3,11 @@ description: "Analyze experiment results against the pre-registered design"
 argument-hint: "[results export path] [experiment name]"
 ---
 
-Read the results at the given path against `outputs/experiments/[name]/` (card + analysis template).
+Read the results at the given path against `outputs/experiments/[name]/` (the plan summary's decision for each result and its metrics, plus the setup sheet; older runs have a card + analysis template).
 
-If `scripts/` has an analysis script for this experiment, run it for the official stats; otherwise compute significance, effect size, and confidence interval — and label them as needing verification before executive use.
+**The platform's results are the official stats.** For every metric the experimentation platform tracks (named in `reference/context/workflow-notes.md` § experiment-package when the workspace has one), read the effect, confidence interval, significance, sample ratio warning, and alpha from the platform's scorecard or its export, and cite that source and its as-of date. Do not recompute a number the platform returned; when your own arithmetic disagrees with it, report the gap and keep the platform's number.
+
+Hand-computed stats are a fallback only, for a metric the platform did not return a result for (for example a lagging metric measured on a separate dashboard, or a scorecard that has not produced a report yet). Use the method the plan names for that metric; if `scripts/` has an analysis script for this experiment, run it; otherwise compute significance, effect size, and confidence interval yourself. Label each fallback number with its source and "hand-computed, needs verification before executive use", and keep it apart from the platform's numbers in the memo.
 
 In parallel, dispatch the pre-registered design + raw results to the `results-integrity-reviewer` subagent — it never sees your narrative, only the original design and the numbers, so it can independently flag goalpost-moving or post-hoc segment-fishing without being anchored by whatever conclusion you've already drafted.
 

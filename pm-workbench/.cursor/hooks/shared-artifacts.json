@@ -22,7 +22,7 @@
     "**/*.json"
   ],
   "claim_check": {
-    "notes": "outputs .md files that state an absence, staleness, assignment, or PM-name claim must carry a | Claim | Source | table. Files with none of those phrases pass untouched. No number gate on these.",
+    "notes": "outputs .md files that name an assignee other than the PM, or name the wrong person as the PM, must cite the source in the sentence. Saying there is no PRD or no ticket does not fail the file. A claim table is not proof and is not written into the file. No number gate on these.",
     "include_globs": [
       "**/*.md"
     ],

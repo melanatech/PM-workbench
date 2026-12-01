@@ -125,5 +125,6 @@ Plain language that matches a row **is** an instruction to run that workflow. Co
 | "The registers are getting huge" | `/sync rotate-registers` |
 | "How is the workbench itself doing" / "what do I actually use" | `/report workbench-health` |
 | "Is the workbench helping" / monthly check on dropped balls and decision quality | `/report monthly-review` |
+| "Publish this to the team's internal site" / "put it on the hub" | No workflow: run `_protocol.md` § Publish gates, then follow `reference/context/workflow-notes.md` § publish to the team's internal site. Pushing is Tier 3. |
 
 Not everything needs a command. "What did we decide about X" and similar factual asks are authority-lookup (rule 25), not a workflow. If the phrasing matches a row above, that is not a freeform lookup.

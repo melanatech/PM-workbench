@@ -1,6 +1,7 @@
 # CLAUDE.md — persistent context, read automatically every session
 
 @reference/context/pm-brain.md
+@reference/context/settled-facts.md
 
 ## Who I am
 
@@ -32,7 +33,7 @@ The reply is the answer or the artifact. Do not narrate the work: what you looke
 
 ## PM brain (all modes)
 
-**One scenario only.** The PM literally says to remember something ("remember this," "don't forget," or they tell you to write it into pm-brain). Write that line to `reference/context/pm-brain.md`, in their words, and update every current-state register row that still states the old fact, in the same turn. One line: "Updated RISK-010, COM-010, TODO-022: …". The rule is at the top of that file.
+**One scenario only.** The PM literally says to remember something ("remember this," "don't forget," or they tell you to write it into pm-brain). Write that line, in their words, where it belongs: how the PM thinks (judgment, principles, bets, taste) in `reference/context/pm-brain.md`; a product fact or decision in `reference/context/settled-facts.md`; a process rule in `reference/context/workflow-notes.md`. Update every current-state register row that still states the old fact, in the same turn. One line: "Updated RISK-010, COM-010, TODO-022: …". The rule is at the top of that file.
 
 **Otherwise do not write to pm-brain.** Do not infer a line from a correction, a decision, a scope, a date, a taste note, or something you said. Do not ask whether they want it remembered. The answer stays in the artifact (`outputs/`, `drafts/`, `outputs/todo-proposals/`, `learning/`, or a register). Full rule: `.claude/workflows/_fan-out.md` (Rule 24).
 

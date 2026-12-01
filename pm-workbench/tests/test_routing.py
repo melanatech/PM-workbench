@@ -22,6 +22,8 @@ OPERATOR_RULES = WORKBENCH / ".claude" / "workflows" / "_operator-rules.md"
 LOG_HOOK = WORKBENCH / ".claude" / "hooks" / "log_run.py"
 HEALTH = WORKBENCH / "scripts" / "workbench_health.py"
 STANDALONE = {"quick-close", "todo"}
+# Workflows run straight from a skill, with no router and no routes.json entry.
+SKILL_ONLY = {"source-scout"}
 MODELS = {"haiku", "sonnet", "opus"}
 
 
@@ -40,7 +42,9 @@ class RoutesTableTests(unittest.TestCase):
         routed = [w for ws in clusters().values() for w in ws]
         self.assertEqual(len(routed), len(set(routed)), "a workflow is listed in two clusters")
         files = {p.stem for p in (WORKBENCH / ".claude" / "workflows").glob("*.md") if not p.name.startswith("_")}
-        self.assertEqual(files | {"prototype-build"}, set(routed))
+        self.assertEqual((files - SKILL_ONLY) | {"prototype-build"}, set(routed))
+        for name in SKILL_ONLY:
+            self.assertTrue((WORKBENCH / ".claude" / "skills" / name / "SKILL.md").is_file(), f"{name} has no skill to run it")
 
     def test_paths_exist_and_models_are_valid_and_match_frontmatter(self):
         for cluster, workflows in clusters().items():
@@ -179,9 +183,9 @@ class RoutesTableTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertIn("prd-context-gatherer", text)
         self.assertIn("Assemble before options", text)
-        self.assertIn("Step 2 — Frame", text)
-        self.assertIn("Step 4 — Options", text)
-        self.assertLess(text.index("Step 2 — Frame"), text.index("Step 4 — Options"))
+        self.assertIn("Step 2 — Problem frame", text)
+        self.assertIn("Step 4 — Alternatives", text)
+        self.assertLess(text.index("Step 2 — Problem frame"), text.index("Step 4 — Alternatives"))
         self.assertIn("drafts/", text)
         self.assertNotIn("explore-context-gatherer", text)
         gatherer = (WORKBENCH / ".claude" / "agents" / "prd-context-gatherer.md").read_text(

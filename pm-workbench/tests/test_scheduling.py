@@ -40,6 +40,7 @@ class WrapperBase(unittest.TestCase):
         env["FAKE_EXIT"] = exit_code
         env["HOME"] = str(self.root)
         env.pop("ANTHROPIC_BASE_URL", None)
+        env.pop("PM_SCHED_ENGINE", None)
         env.update(extra_env or {})
         return subprocess.run([sys.executable, str(self.root / "scripts" / "run_scheduled.py"), *args,
                                "--claude", str(self.fake)], cwd=self.root, env=env, text=True,
@@ -79,6 +80,42 @@ class WrapperTests(WrapperBase):
         self.run_task("daily-brief", "--max-runs-per-day", "2")
         self.assertEqual(len(self.calls()), 2)
         self.assertEqual(self.log()[-1]["status"], "skipped-cap")
+
+    def test_fast_failures_do_not_use_up_the_cap(self):
+        """2026-11-09/10: five fast 422 ExceededBudget failures used the cap, then every slot read skipped-cap."""
+        for _ in range(4):
+            self.run_task("daily-brief", "--max-runs-per-day", "2", exit_code="1")
+        self.assertEqual(len(self.calls()), 4)
+        self.assertEqual([r["status"] for r in self.log()], ["failed"] * 4)
+        self.run_task("daily-brief", "--max-runs-per-day", "2")
+        self.assertEqual(self.log()[-1]["status"], "ok")
+
+    def test_long_failures_still_count_and_cap_row_names_the_cause(self):
+        import datetime
+        today = datetime.date.today().isoformat()
+        write(self.root / "logs" / "scheduled-runs.csv",
+              "date,time,task,status,exit_code,seconds,note\n"
+              f"{today},07:00:00,daily-brief,failed,1,900,/brief daily-brief exited 1. Prompt is too long\n"
+              f"{today},08:00:00,daily-brief,ok,0,600,\n")
+        self.run_task("todo-sweep", "--max-runs-per-day", "2")
+        self.assertEqual(self.calls(), [])
+        row = self.log()[-1]
+        self.assertEqual(row["status"], "skipped-cap")
+        self.assertIn("Prompt is too long", row["note"])
+
+    def test_failed_row_carries_the_cause_and_output_is_kept(self):
+        write(self.fake, "#!/usr/bin/env python3\nimport sys\n"
+              "print('API Error: 422 ExceededBudget: over budget')\nsys.exit(1)\n")
+        self.run_task("daily-brief", "--engine", "claude")
+        row = self.log()[-1]
+        self.assertEqual(row["status"], "failed")
+        self.assertIn("over its spend budget", row["note"])
+        self.assertIn("ExceededBudget", (self.root / "state" / "scheduled" / "daily-brief.txt").read_text())
+        self.assertFalse((self.root / "logs" / "notify-log.csv").exists())
+
+    def test_no_desktop_banner_code(self):
+        """2026-11-10: the PM wants only the in-chat session notice, no macOS banners."""
+        self.assertNotIn("osascript", WRAPPER.read_text(encoding="utf-8"))
 
     def test_failure_is_logged_blocked_and_stops_the_sequence(self):
         result = self.run_task("inbox-watch", exit_code="3")
@@ -138,6 +175,8 @@ class WrapperTests(WrapperBase):
     def test_unknown_task_and_missing_claude(self):
         self.assertEqual(self.run_task("nope").returncode, 2)
         env = os.environ.copy()
+        env["HOME"] = str(self.root)
+        env.pop("PM_SCHED_ENGINE", None)
         missing = subprocess.run([sys.executable, str(self.root / "scripts" / "run_scheduled.py"), "daily-brief",
                                   "--claude", "definitely-not-installed"], cwd=self.root, env=env, text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
@@ -224,9 +263,123 @@ class RunGuardTests(WrapperBase):
     def test_budget_error_is_named(self):
         write(self.fake, "#!/usr/bin/env python3\nimport sys\n"
               "print('API Error: 422 ExceededBudget: over budget')\nsys.exit(1)\n")
-        self.run_task("todo-sweep")
+        self.run_task("todo-sweep", "--engine", "claude")
         with open(self.root / "logs" / "run-log.csv", newline="", encoding="utf-8") as handle:
             self.assertIn("over its spend budget", list(csv.DictReader(handle))[0]["note"])
+
+
+class CursorEngineTests(WrapperBase):
+    """2026-11-10: the Claude gateway ran out of budget; scheduled prompts can run on the Cursor CLI instead."""
+
+    def run_cursor(self, *args, exit_code="0", extra_env=None):
+        env = {"CURSOR_AGENT_BIN": str(self.fake), **(extra_env or {})}
+        return self.run_task(*args, "--engine", "cursor", exit_code=exit_code, extra_env=env)
+
+    def test_cursor_runs_the_prompt_unattended(self):
+        result = self.run_cursor("daily-brief", "--no-probe")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log()[-1]["status"], "ok")
+        self.assertIn("`/brief daily-brief`", (self.root / "calls.txt").read_text())
+        self.assertIn(".claude/commands/brief.md", (self.root / "calls.txt").read_text())
+
+    def test_cursor_dry_run_flags(self):
+        out = self.run_cursor("todo-sweep", "--dry-run").stdout
+        for text in ("-p", "--force", "--trust", "--sandbox enabled", "--workspace", "rule 22", "never Deep"):
+            self.assertIn(text, out)
+        self.assertNotIn("--approve-mcps", out)
+        self.assertNotIn("--permission-mode", out)
+
+    def test_cursor_ignores_the_claude_gateway(self):
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        closed = s.getsockname()[1]
+        s.close()
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(5)
+        try:
+            self.run_cursor("daily-brief", extra_env={
+                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{closed}/", "PM_SCHED_PROBE_WAIT": "0",
+                "CURSOR_API_ENDPOINT": f"http://127.0.0.1:{server.getsockname()[1]}"})
+        finally:
+            server.close()
+        self.assertEqual(self.log()[-1]["status"], "ok")
+
+    def test_cursor_offline_endpoint_skips(self):
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        closed = s.getsockname()[1]
+        s.close()
+        self.run_cursor("daily-brief", extra_env={"CURSOR_API_ENDPOINT": f"http://127.0.0.1:{closed}",
+                                                  "PM_SCHED_PROBE_WAIT": "0"})
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.log()[-1]["status"], "skipped-offline")
+
+    def test_engine_file_switches_without_a_flag(self):
+        write(self.root / ".pm-workbench" / "scheduler-engine", "# scheduled prompts\ncursor\n")
+        out = self.run_task("daily-brief", "--dry-run", extra_env={"CURSOR_AGENT_BIN": "/x/cursor-agent"}).stdout
+        self.assertTrue(out.startswith("/x/cursor-agent -p"), out)
+
+    def test_not_logged_in_is_named(self):
+        write(self.fake, "#!/usr/bin/env python3\nimport sys\nprint('Error: Not logged in')\nsys.exit(1)\n")
+        self.run_cursor("daily-brief", "--no-probe")
+        self.assertIn("agent login", self.log()[-1]["note"])
+
+
+class EngineFallbackTests(WrapperBase):
+    """2026-12-01: Claude first; Cursor only when Claude is out of credits; every run starts at Claude again."""
+
+    def setUp(self):
+        super().setUp()
+        self.cursor = self.root / "fake_cursor.py"
+        write(self.cursor, "#!/usr/bin/env python3\nimport os, sys\n"
+              "open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cursor_calls.txt'), 'a').write('x\\n')\n")
+        self.cursor.chmod(self.cursor.stat().st_mode | stat.S_IEXEC)
+        write(self.fake, "#!/usr/bin/env python3\nimport sys\nprint('ActionRequiredError: You have reached your monthly usage limit')\nsys.exit(1)\n")
+        self.env = {"CURSOR_AGENT_BIN": str(self.cursor)}
+
+    def test_auto_is_default_and_claude_goes_first(self):
+        out = self.run_task("daily-brief", "--dry-run", extra_env=self.env).stdout
+        self.assertTrue(out.startswith(str(self.fake)), out)
+
+    def test_credit_error_falls_back_to_cursor_and_logs_it(self):
+        result = self.run_task("daily-brief", "--no-probe", extra_env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = self.log()[-1]
+        self.assertEqual(row["status"], "ok")
+        self.assertIn("fell back to cursor", row["note"])
+        self.assertTrue((self.root / "cursor_calls.txt").exists())
+
+    def test_non_credit_failure_does_not_fall_back(self):
+        write(self.fake, "#!/usr/bin/env python3\nimport sys\nprint('some other crash')\nsys.exit(1)\n")
+        self.run_task("daily-brief", "--no-probe", extra_env=self.env)
+        self.assertFalse((self.root / "cursor_calls.txt").exists())
+        self.assertEqual(self.log()[-1]["status"], "failed")
+
+    def test_next_run_starts_at_claude_again(self):
+        self.run_task("daily-brief", "--no-probe", extra_env=self.env)
+        write(self.fake, "#!/usr/bin/env python3\nimport os, sys\n"
+              "open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calls.txt'), 'a').write(sys.argv[2] + '\\n')\n")
+        self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC)
+        self.run_task("todo-sweep", "--no-probe", extra_env=self.env)
+        self.assertEqual(self.calls(), ["/todo sweep"])
+        self.assertNotIn("cursor", self.log()[-1]["note"])
+
+    def test_inbox_run_seeds_the_catalog_afterwards(self):
+        marker = self.root / "seeded.txt"
+        write(self.root / "scripts" / "research_catalog.py",
+              f"import sys\nopen({str(marker)!r}, 'w').write(' '.join(sys.argv[1:]))\n")
+        self.run_task("inbox-watch", "--no-probe", extra_env=self.env)
+        self.assertTrue(marker.exists())
+        self.assertTrue(marker.read_text().startswith("seed"))
+
+    def test_engine_file_still_pins_one_engine(self):
+        write(self.root / ".pm-workbench" / "scheduler-engine", "claude\n")
+        self.run_task("daily-brief", "--no-probe", extra_env=self.env)
+        self.assertFalse((self.root / "cursor_calls.txt").exists())
+        self.assertEqual(self.log()[-1]["status"], "failed")
 
 
 class ScriptTaskTests(WrapperBase):
@@ -272,6 +425,16 @@ class ScriptTaskTests(WrapperBase):
             row = list(csv.DictReader(handle))[0]
         self.assertEqual(row["workflow"], "scheduled:metrics-snapshot")
         self.assertIn("BLOCKED:", row["note"])
+
+    def test_remeasure_success_notes_the_file_without_a_banner(self):
+        write(self.root / "scripts" / "workbench_complaints.py",
+              "print('counted 10 chats')\nprint('wrote outputs/monthly/2026-12-01-workbench-complaints.md')\n")
+        result = self.run_task("complaints-remeasure")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = self.log()[-1]
+        self.assertEqual(row["status"], "ok")
+        self.assertEqual(row["note"], "wrote outputs/monthly/2026-12-01-workbench-complaints.md")
+        self.assertFalse((self.root / "logs" / "notify-log.csv").exists())
 
     def test_list_shows_both_kinds_and_dry_run_logs_nothing(self):
         listed = self.run_task("--list").stdout
@@ -370,6 +533,16 @@ class InstallerTests(unittest.TestCase):
             self.assertIn(label, both.stdout)
         self.assertFalse((self.home / "Library").exists())
         self.assertFalse((self.home / ".pm-workbench").exists())
+        self.assertNotIn("complaints-remeasure", both.stdout)
+
+    def test_remeasure_is_opt_in_and_monthly(self):
+        import plistlib
+        out = self.install("--dry-run", "--with-remeasure")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        chunk = [c for c in out.stdout.split("# ") if "complaints-remeasure.plist" in c][0]
+        data = plistlib.loads(chunk.split("\n", 1)[1].encode())
+        self.assertEqual(data["StartCalendarInterval"], {"Day": 1, "Hour": 16, "Minute": 30})
+        self.assertEqual(data["ProgramArguments"][-1], "complaints-remeasure")
 
     def test_dry_run_plists_are_valid(self):
         import plistlib

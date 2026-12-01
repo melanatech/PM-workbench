@@ -19,15 +19,15 @@ The main session must have run `scripts/context_preflight.py` and written `state
 ## Required reads (order matters)
 
 1. `state/.context-preflight.json` FIRST — if missing, return a gap: "preflight not run" (do not invent hits)
-2. `registers/initiatives.csv` — stage, links, notes for this feature
-3. Deepen-read each preflight hit (cap ~8); if preflight was EMPTY, Glob/Grep `outputs/` + `learning/` once as a safety net and say so
-3. `registers/evidence.csv` — filter to this feature/problem, cite evidence_ids
-4. `learning/[area]/` — product-flow and code-findings files if they exist
-5. `state/okr-history.csv` — relevant baseline metric(s)
-6. `outputs/monthly/competitive-log.md` — if relevant
-6b. `state/web-search/` and `state/competitive/` hits from preflight — cite path + date; do **not** run web search yourself (Read-only; parent session runs `_web-search.md`)
-7. the active decisions (`python3 scripts/register_view.py active decisions`; superseded rows are hidden) and `registers/risks.csv`
-8. `prototypes/[feature]/` — note existence + short state summary
+2. Deepen-read the preflight hits in the order it lists them (cap ~8): uploaded docs (`tier=uploaded`: `reference/`, `archive/documents/`, processed captures) first, then outputs newest first. If preflight was EMPTY, Glob/Grep `reference/`, `archive/documents/`, `outputs/` and `learning/` once as a safety net and say so
+3. Tracker and wiki links on those files — list them for the main session to open (you have no tracker or wiki tool); do not treat the local copy as current status
+4. Registers last, as an index: `registers/initiatives.csv` (stage, links, notes) and `registers/evidence.csv` (filter to this feature/problem, cite evidence_ids). Cite the source file a row names, not the row; when preflight marks a row `STALE`, say so in one line and use the source
+5. `learning/[area]/` — product-flow and code-findings files if they exist
+6. `state/okr-history.csv` — relevant baseline metric(s)
+7. `outputs/monthly/competitive-log.md` — if relevant
+7b. `state/web-search/` and `state/competitive/` hits from preflight — cite path + date; do **not** run web search yourself (Read-only; parent session runs `_web-search.md`)
+8. the active decisions (`python3 scripts/register_view.py active decisions`; superseded rows are hidden) and `registers/risks.csv`, as an index: cite the source each row names
+9. `prototypes/[feature]/` — note existence + short state summary
 
 ## Bounded additional reads (skip silently if absent)
 
@@ -35,7 +35,7 @@ The main session must have run `scripts/context_preflight.py` and written `state
 - `learning/entities/` — when linked from area learning or INIT notes
 - Work Item / clipboard captures in `inbox/` / `archive/` naming the INIT/COM (cap: last ~30 days or max 6 files)
 - INIT `notes` for rejected or weak UX patterns
-- `repos/` — **only after** step 2, and only for gaps / staleness checks (see hard rule)
+- `repos/` — **only after** step 2 (the preflight hits), and only for gaps / staleness checks (see hard rule)
 
 ## Required return sections
 

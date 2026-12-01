@@ -21,10 +21,7 @@ FAKE_IDENTITY = {
     "jira_account_id": "acct-123",
     "username_examples": ["pexample"],
 }
-SOURCED_TABLE = (
-    "## Claim table\n\n| Claim | Source | Checked how |\n|---|---|---|\n"
-    "| Item 9 has no PRD ticket | JQL `text ~ \"COGS PRD\"` returned 0 | tracker search |\n"
-)
+SOURCED = "Item 9 has no PRD ticket. JQL `text ~ \"COGS PRD\"` returned 0.\n"
 
 
 class HookBase(unittest.TestCase):
@@ -171,11 +168,11 @@ class WorkerClaims(HookBase):
         out = self.worker_stop(summary="Item 9 has no PRD. Assigned to Sam Other.")
         self.assertIn("followup_message", out)
 
-    def test_sourced_table_allows(self):
-        self.assertEqual(self.worker_stop(summary="Item 9 has no PRD ticket.\n\n" + SOURCED_TABLE), {})
+    def test_sourced_sentence_allows(self):
+        self.assertEqual(self.worker_stop(summary=SOURCED), {})
 
-    def test_wrong_pm_followup_even_with_table(self):
-        out = self.worker_stop(summary="Ask the PM (Sam).\n\n" + SOURCED_TABLE)
+    def test_wrong_pm_followup_even_when_sourced(self):
+        out = self.worker_stop(summary="Ask the PM (Sam). JQL `text ~ \"COGS\"` returned 0.")
         self.assertIn("followup_message", out)
 
     def test_loop_limit_respected(self):
@@ -208,12 +205,142 @@ class FileClaims(HookBase):
     def test_failing_worker_file_blocks_coordinator(self):
         bad = "outputs/daily/claims-fail.md"
         self.edit("w2", bad, "# Fixture\n\nItem 9 has no PRD. Ticket assigned to Sam Other.\n")
-        self.edit("w2", "outputs/daily/claims-pass.md", "# Fixture\n\nItem 9 has no PRD.\n\n" + SOURCED_TABLE)
+        self.edit("w2", "outputs/daily/claims-pass.md", "# Fixture\n\n" + SOURCED)
         out = self.worker_stop(subagent_id="w2", conversation_id="w2", modified_files=[bad])
         self.assertIn("followup_message", out)
         self.assertIn(bad, self.stop("coord").get("followup_message", ""))
         status = json.loads((self.root / "state/hooks/gate-status.json").read_text())
-        self.assertEqual(status["sessions"]["w2"]["artifacts"]["outputs/daily/claims-pass.md"].get("claims"), "pass")
+        self.assertIn(status["sessions"]["w2"]["artifacts"]["outputs/daily/claims-pass.md"].get("claims"), ("pass", "n/a"))
+
+
+class DraftReview(HookBase):
+    DRAFT = "outputs/weekly/update.md"
+    LEDGER = "outputs/weekly/update-number-ledger.md"
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "scripts").mkdir()
+        shutil.copy(WORKBENCH / "scripts" / "check_voice.py", self.root / "scripts" / "check_voice.py")
+        (self.root / "outputs" / "weekly").mkdir(parents=True)
+
+    def edit(self, rel, text):
+        (self.root / rel).write_text(text, encoding="utf-8")
+        self.run_hook("after_file_edit.py", {"hook_event_name": "afterFileEdit", "conversation_id": "coord",
+                                             "file_path": str(self.root / rel), "edits": []})
+
+    def test_changed_draft_needs_review_until_the_reviewer_runs(self):
+        self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in December.\n")
+        self.edit(self.LEDGER, "# Ledger\n\n| Number | Source |\n")
+        msg = self.stop("coord").get("followup_message", "")
+        self.assertIn("draft-reviewer", msg)
+        self.assertIn(self.DRAFT, msg)
+        self.assertNotIn(self.LEDGER, msg)
+        self.assertEqual(self.stop("coord"), {})
+
+        self.worker_stop(subagent_type="draft-reviewer", summary="PASS")
+        self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in December.\n")
+        self.assertEqual(self.stop("coord"), {})
+
+        self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in January.\n")
+        self.assertIn("draft-reviewer", self.stop("coord").get("followup_message", ""))
+
+    def test_general_worker_following_the_reviewer_file_counts(self):
+        self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in December.\n")
+        self.worker_stop(task="Follow `.claude/agents/draft-reviewer.md` on the draft.", summary="PASS")
+        self.assertEqual(self.stop("coord"), {})
+
+    def test_reviewer_result_is_not_sent_back_for_claims(self):
+        out = self.worker_stop(subagent_type="draft-reviewer",
+                               summary="Line 'Assigned to Sam Other' misses the ask; drop it.")
+        self.assertEqual(out, {})
+
+
+class OutputKinds(HookBase):
+    """Gates come from the file's kind (.claude/output-kinds.json), not its folder."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "scripts").mkdir()
+        (self.root / ".claude").mkdir()
+        for name in ("output_kinds.py", "check_voice.py"):
+            shutil.copy(WORKBENCH / "scripts" / name, self.root / "scripts" / name)
+        shutil.copy(WORKBENCH / ".claude" / "output-kinds.json", self.root / ".claude" / "output-kinds.json")
+        shutil.copytree(WORKBENCH / ".claude" / "hooks", self.root / ".claude" / "hooks",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        rules = self.root / "reference" / "context" / "product-rules.json"
+        rules.parent.mkdir(parents=True)
+        rules.write_text(json.dumps({"rules": [
+            {"id": "widget-quiet", "pattern": r"\bWidget\b.*\blaunch", "message": "Never announce Widget."}]}))
+        for folder in ("weekly", "strategy", "external", "analyses"):
+            (self.root / "outputs" / folder).mkdir(parents=True, exist_ok=True)
+
+    def edit(self, rel, text, conversation_id="coord"):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.run_hook("after_file_edit.py", {"hook_event_name": "afterFileEdit", "conversation_id": conversation_id,
+                                             "file_path": str(path), "edits": []})
+        status_file = self.root / "state/hooks/gate-status.json"
+        status = json.loads(status_file.read_text()) if status_file.is_file() else {}
+        return (status.get("files") or {}).get(rel)
+
+    def test_product_rule_blocks_a_leadership_update(self):
+        rec = self.edit("outputs/weekly/2026-01-05-weekly-update.md", "# Update\n\nWidget launched this week.\n")
+        self.assertEqual(rec["kind"], "leadership_update")
+        self.assertEqual(rec["rules"], "fail")
+        self.assertIn("Never announce Widget", self.stop("coord").get("followup_message", ""))
+
+    def test_sidecar_sources_a_person_in_a_leadership_update(self):
+        draft = "outputs/weekly/2026-01-05-weekly-update.md"
+        rec = self.edit(draft, "# Update\n\nThe review is assigned to Sam Other.\n")
+        self.assertEqual(rec["claims"], "fail")
+        self.edit("outputs/weekly/2026-01-05-weekly-update-number-ledger.md",
+                  "| Claim | Source |\n|---|---|\n| Sam Other owns the review | tracker.md:12 |\n")
+        rec = self.edit(draft, "# Update\n\nThe review is assigned to Sam Other.\n")
+        self.assertIn(rec["claims"], ("pass", "n/a"))
+
+    def test_inline_kind_still_needs_the_source_in_the_sentence(self):
+        self.edit("outputs/analyses/q1-readout-number-ledger.md", "| Sam Other | tracker.md:12 |\n")
+        rec = self.edit("outputs/analyses/q1-readout.md", "# Readout\n\nFollow-up assigned to Sam Other.\n")
+        self.assertEqual(rec["kind"], "readout")
+        self.assertEqual(rec["claims"], "fail")
+
+    def test_prd_numbers_checked_only_when_a_ledger_exists(self):
+        rec = self.edit("outputs/prds/widget/prd.md", "# PRD\n\nTarget 45% adoption.\n")
+        self.assertEqual(rec["kind"], "prd")
+        self.assertEqual(rec["number"], "skipped")
+        rec = self.edit("outputs/strategy/2027-strategy.md", "# Strategy\n\nTarget 45% adoption.\n")
+        self.assertEqual(rec["number"], "fail")
+
+    def test_error_saved_as_a_result_blocks(self):
+        rec = self.edit("outputs/analyses/q1_raw/orders.csv", "date,orders\n2026-01-01,0\n2026-01-02,0\n")
+        self.assertEqual(rec["kind"], "query_result")
+        self.assertEqual(rec["result"], "fail")
+        rec = self.edit("outputs/analyses/q1_raw/orders.csv", "date,orders\n2026-01-01,4\n")
+        self.assertEqual(rec["result"], "pass")
+
+    def test_public_cut_rejects_workspace_labels(self):
+        rec = self.edit("outputs/external/2026-01-05-roadmap.md", "# Roadmap\n\nPer DEC-042 we ship in Q1.\n")
+        self.assertEqual(rec["labels"], "fail")
+
+    def test_working_notes_skip_review_and_numbers(self):
+        rec = self.edit("outputs/daily/2026-01-05-notes.md", "# Notes\n\n45 tickets moved.\n")
+        self.assertEqual(rec and rec["kind"], "working_notes")
+        self.assertEqual(rec["number"], "n/a")
+        self.assertNotIn("draft-reviewer", self.stop("coord").get("followup_message", ""))
+
+    def test_stale_copy_gets_no_gates(self):
+        self.assertIsNone(self.edit("outputs/strategy/plan.pre-rewrite.md", "# Old\n\nWidget launched.\n"))
+
+    def test_reviewer_marks_only_the_file_it_was_given(self):
+        a, b = "outputs/weekly/2026-01-05-weekly-update.md", "outputs/strategy/2027-vision.md"
+        self.edit(a, "# Update\n\nShips in March.\n")
+        self.edit(b, "# Vision\n\nOne place to see the business.\n")
+        self.stop("coord")
+        self.worker_stop(subagent_type="draft-reviewer", task=f"Review `{a}`.", summary="PASS")
+        status = json.loads((self.root / "state/hooks/gate-status.json").read_text())
+        self.assertIn(a, status["draft_reviews"])
+        self.assertNotIn(b, status["draft_reviews"])
 
 
 class RelayRecorder(HookBase):

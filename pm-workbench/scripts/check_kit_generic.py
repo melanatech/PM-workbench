@@ -10,8 +10,11 @@ without `.example`) or a live-only folder such as `.claude-live/`. Kit files say
 Terms come from two places, so the public kit never has to list them:
   - built-in patterns (emails, home-directory paths, private wiki or dashboard URLs)
   - `.claude/kit-private-terms.txt` (gitignored), one term per line. A plain line
-    matches as a case-insensitive whole word; `re:` starts a regex; `#` is a comment.
-    The PM name, email, and usernames in `.cursor/hooks/pm-identity.json` are added.
+    matches as a case-insensitive whole word. `cs:` is a case-sensitive whole word,
+    for a capitalized name that is also an ordinary word (the product, not the
+    adjective). `re:` starts a regex, case-insensitive unless the pattern uses
+    `(?-i:...)`. `#` is a comment. The PM name, email, and usernames in
+    `.cursor/hooks/pm-identity.json` are added.
 
 Usage:
   python3 scripts/check_kit_generic.py                 # every kit file git would track
@@ -50,11 +53,15 @@ BUILTIN = [
 EMAIL_OK = re.compile(r"@(?:example|company|yourco|yourcompany|lumenly)\.", re.I)
 
 
-def _plain(term: str) -> re.Pattern:
+def _word(term: str, ignore_case: bool) -> re.Pattern:
     body = re.escape(term)
     left = r"(?<![\w-])" if term[:1].isalnum() else ""
     right = r"(?![\w])" if term[-1:].isalnum() else ""
-    return re.compile(left + body + right, re.I)
+    return re.compile(left + body + right, re.I if ignore_case else 0)
+
+
+def _plain(term: str) -> re.Pattern:
+    return _word(term, True)
 
 
 def load_terms() -> list[tuple[str, re.Pattern]]:
@@ -67,6 +74,9 @@ def load_terms() -> list[tuple[str, re.Pattern]]:
             if line.startswith("re:"):
                 pat = line[3:].strip()
                 terms.append((pat, re.compile(pat, re.I)))
+            elif line.startswith("cs:"):
+                term = line[3:].strip()
+                terms.append((term, _word(term, False)))
             else:
                 terms.append((line, _plain(line)))
     if IDENTITY_FILE.is_file():

@@ -22,6 +22,7 @@ from _common import (  # noqa: E402
     emit,
     load_identity,
     log_decision,
+    log_payload_keys,
     project_root,
     read_stdin_json,
 )
@@ -90,15 +91,22 @@ def workflow_line(root: Path, prompt: str) -> str:
 
 
 PM_BRAIN = "reference/context/pm-brain.md"
-MAX_RULES_CHARS = 9000
+SETTLED_FACTS = "reference/context/settled-facts.md"
+STANDING_FILES = (PM_BRAIN, SETTLED_FACTS)
+MAX_RULES_CHARS = 12000
 
 
 def read_standing_rules(root: Path) -> tuple[str, str]:
-    """The PM's saved rules, read from the file now. Returns (text, version)."""
-    try:
-        text = (root / PM_BRAIN).read_text(encoding="utf-8").strip()
-    except OSError:
-        return "", ""
+    """How the PM thinks (pm-brain) plus the facts and decisions they settled. Returns (text, version)."""
+    parts = []
+    for name in STANDING_FILES:
+        try:
+            text = (root / name).read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            parts.append(f"<!-- {name} -->\n{text}")
+    text = "\n\n".join(parts)
     if not text:
         return "", ""
     return text[:MAX_RULES_CHARS], hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
@@ -114,14 +122,14 @@ def standing_rules_lines(root: Path, embed: bool) -> list[str]:
         return []
     if embed:
         return [
-            f"Standing rules ({PM_BRAIN}, read at dispatch, version {version}). These are the PM's "
+            f"Standing rules ({' and '.join(STANDING_FILES)}, read at dispatch, version {version}). These are the PM's "
             "saved rules. Apply each one that governs the file you write or the text you draft. "
             + conflict,
             text,
             "",
         ]
     return [
-        f"Standing rules: read `{PM_BRAIN}` in full before you write anything, and apply each rule "
+        f"Standing rules: read `{PM_BRAIN}` and `{SETTLED_FACTS}` in full before you write anything, and apply each rule "
         "that governs the file you write or the text you draft. " + conflict,
         "",
     ]
@@ -158,13 +166,13 @@ def build_block(root: Path, prompt: str, embed: bool = True) -> str:
             "Verification rule: never invent a person, owner, assignee, date, metric, status, or "
             "decision. Any claim that something is absent or stale (\"no ticket\", \"no PRD\", \"no "
             "epic\", \"empty description\", \"stale\", \"needs a PRD\") and any claim that names a "
-            "person or assignee (\"assigned to X\", \"owner: X\") must appear in a `## Claim table` "
-            "in your final message with columns | Claim | Source | Checked how |. A source is a "
-            "Jira key plus the JQL or issue fetch you ran, a Confluence page id plus version, or "
-            "file:line. Check an absence claim against the artifact's own links and Sources "
-            "section, not one search. If you cannot source a claim, remove it or write "
-            "`unverified` as its source. A subagentStop hook sends your result back if these "
-            "claims appear without that table.",
+            "person or assignee (\"assigned to X\", \"owner: X\") is checked against the source in "
+            "your thinking, then cited in the sentence (a Jira key plus the JQL or issue fetch, a "
+            "Confluence page id and version, or file:line). Check an absence claim against the "
+            "artifact's own links and Sources section, not one search. If you cannot source a "
+            "claim, remove it or say it is unverified in the sentence. Do not write a claim table "
+            "into a file, a reply, or your result. A subagentStop hook sends your result back if "
+            "these claims appear with no source.",
             "[END WORKBENCH DISPATCH BLOCK]",
             "",
         ]
@@ -196,6 +204,8 @@ def main() -> int:
         tool_name == "CallDynamicTool"
         and str(tool_input.get("toolName", "")).lower() == "task"
     )
+    if is_task or is_dynamic_task:
+        log_payload_keys(root, "preToolUse", payload)
 
     if is_dynamic_task:
         log_decision(

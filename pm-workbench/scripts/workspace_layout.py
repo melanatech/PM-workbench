@@ -247,6 +247,8 @@ def seed_reference_starter(destination, kit_root=None, dry_run=False):
 # Kit example → live filename. Copied only when the live file is absent.
 CONTEXT_EXAMPLE_SEEDS = (
     ("reference/context/pm-brain.example.md", "reference/context/pm-brain.md"),
+    ("reference/context/settled-facts.example.md", "reference/context/settled-facts.md"),
+    ("reference/context/product-rules.example.json", "reference/context/product-rules.json"),
     ("reference/context/people.example.md", "reference/context/people.md"),
     ("reference/context/systems-map.example.md", "reference/context/systems-map.md"),
     ("reference/context/audiences.example.md", "reference/context/audiences.md"),

@@ -4,20 +4,30 @@
 An OS scheduler calls this instead of calling `claude` directly, so every unattended run gets the same
 guardrails (Plan D):
   * state/PAUSE exists            -> nothing runs; logged as skipped-paused
-  * more than --max-runs-per-day  -> nothing runs; logged as skipped-cap
+  * more than --max-runs-per-day  -> nothing runs; logged as skipped-cap, with today's last failure in the note.
+    The cap counts ok runs and failed runs of 5 minutes or more; a fast failure (gateway refused, over budget)
+    does not use up a slot
   * the previous run still holds state/.scheduled.lock -> skipped-running (stale after 2 hours)
   * --if-new-inbox and nothing new in inbox/ since the last successful run -> skipped-nothing-new
   * --once-per-day and this task already logged `ok` today -> skipped-done-today (lets the installer add
     catch-up slots without running the job twice)
-  * the model gateway in ANTHROPIC_BASE_URL (environment, else ~/.claude/settings.json "env") refuses a TCP
-    connection after three tries -> skipped-offline (a laptop waking for maintenance often has no network yet;
-    the next slot retries)
-  * otherwise it runs `claude -p` in this folder with `--permission-mode dontAsk` (anything that would need
-    an answer is denied; Claude Code 2.1+ has no `--permission-prompts` flag), an append-system-prompt that
-    says nobody can answer (CLAUDE.md rule 22), and a narrow allow-list. A non-zero exit appends a BLOCKED
-    row to logs/run-log.csv so tomorrow's brief shows it. Each prompt gets --timeout-minutes (default 45) of
-    awake time; a run past that is killed, logged failed with exit 124, and BLOCKED, so a hung run cannot hold
-    the lock and make the next job skip.
+  * the engine's endpoint refuses a TCP connection after three tries -> skipped-offline (a laptop waking for
+    maintenance often has no network yet; the next slot retries). Claude: ANTHROPIC_BASE_URL (environment,
+    else ~/.claude/settings.json "env"). Cursor: CURSOR_API_ENDPOINT, else api2.cursor.sh.
+  * otherwise it runs the engine in this folder:
+      claude (default): `claude -p` with `--permission-mode dontAsk` (anything that would need an answer is
+        denied; Claude Code 2.1+ has no `--permission-prompts` flag), an append-system-prompt that says nobody
+        can answer (CLAUDE.md rule 22), and a narrow allow-list.
+      cursor: the Cursor CLI (`cursor-agent` / `agent`, signed in once with `agent login`) in print mode, on
+        the Cursor account instead of the Claude gateway. `--force` because print mode cannot ask; `--sandbox
+        enabled` keeps shell writes inside the workspace and off the network; MCP servers stay unapproved, so
+        nothing reaches Jira, Slack or Confluence. The rule 22 note goes in the prompt.
+    Pick the engine with --engine, PM_SCHED_ENGINE, or one word in ~/.pm-workbench/scheduler-engine, so an
+    installed LaunchAgent switches without a reinstall.
+    A non-zero exit appends a BLOCKED row to logs/run-log.csv so tomorrow's brief and the session-start notice
+    (scripts/session_notice.py) show it. No desktop banners. Each prompt gets --timeout-minutes (default 45)
+    of awake time; a run past that is killed, logged failed with exit 124, and BLOCKED, so a hung run cannot
+    hold the lock and make the next job skip.
 Script tasks (SCRIPT_TASKS) run a kit script directly: no `claude`, no model, no permission questions. They obey
 state/PAUSE, take their own lock (state/.scheduled-script.lock, so a long model run never makes a weekly
 measurement skip its slot), do not count toward --max-runs-per-day, and save their output to
@@ -54,6 +64,11 @@ PAUSE = os.path.join("state", "PAUSE")
 LOCK = os.path.join("state", ".scheduled.lock")
 SCRIPT_LOCK = os.path.join("state", ".scheduled-script.lock")
 SCRIPT_OUTPUT = os.path.join("state", "scheduled")
+ENGINES = ("claude", "cursor")
+ENGINE_FILE = os.path.join("~", ".pm-workbench", "scheduler-engine")
+CURSOR_ENDPOINT = "https://api2.cursor.sh"
+# A failed model run shorter than this did no model work and does not count toward the daily cap.
+CAP_FAILED_SECONDS = 300
 
 # task name -> list of prompts, run in order inside this one invocation
 TASKS = {
@@ -72,6 +87,7 @@ SCRIPT_TASKS = {
     "metrics-snapshot": ["scripts/workbench_metrics.py", "--snapshot"],
     "workbench-health": ["scripts/workbench_health.py"],
     "decisions-integrity": ["scripts/register_view.py", "integrity", "decisions"],
+    "complaints-remeasure": ["scripts/workbench_complaints.py"],
 }
 # Deliberately short. Writes, edits and `python3 scripts/*` are already allowed (and scoped to outputs/, registers/,
 # state/ and logs/) by .claude/settings.json, which also applies to `claude -p`; listing a bare Write or Edit here
@@ -106,26 +122,8 @@ def log_row(task, status, code="", seconds="", note=""):
         writer.writerow([stamp.date().isoformat(), stamp.strftime("%H:%M:%S"), task, status, code, seconds, note])
 
 
-def notify_failure(task, note):
-    """Show a macOS notification. A failed schedule should reach the PM the same day. Never raises."""
-    text = " ".join(f"{task} failed: {note}".split())
-    text = text.replace("\\", "\\\\").replace('"', '\\"')
-    script = f'display notification "{text}" with title "PM workbench"'
-    try:
-        subprocess.run(
-            ["/usr/bin/osascript", "-e", script],
-            check=False,
-            timeout=10,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except Exception:
-        pass
-
-
 def log_blocked(task, note):
-    """Make a failed run visible in tomorrow's brief (it reads BLOCKED lines in run-log.csv)."""
-    notify_failure(task, note)
+    """Make a failed run visible in tomorrow's brief and the session-start notice (both read BLOCKED lines)."""
     path = p(RUN_LOG)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.islink(path):
@@ -148,17 +146,44 @@ def todays_rows():
 
 
 def runs_today(task_filter=None):
-    return sum(1 for r in todays_rows()
-               if r.get("status") in ("ok", "failed") and r.get("task") not in SCRIPT_TASKS)
+    """Model runs that count toward --max-runs-per-day: every ok run, and a failed run only when it spent
+    real model time (CAP_FAILED_SECONDS or longer). A fast failure (gateway refused, over budget, bad flag)
+    costs nothing, so it must not use up the slots a real run needs and then hide behind skipped-cap."""
+    count = 0
+    for r in todays_rows():
+        if r.get("task") in SCRIPT_TASKS:
+            continue
+        if r.get("status") == "ok":
+            count += 1
+        elif r.get("status") == "failed":
+            try:
+                seconds = float(r.get("seconds") or 0)
+            except ValueError:
+                seconds = 0
+            if seconds >= CAP_FAILED_SECONDS:
+                count += 1
+    return count
+
+
+def last_failure_today():
+    """Note of the most recent failed row today, so a skipped-cap row still names the cause."""
+    for r in reversed(todays_rows()):
+        if r.get("status") == "failed" and r.get("note"):
+            return r["note"]
+    return ""
 
 
 def done_today(task):
     return any(r.get("task") == task and r.get("status") == "ok" for r in todays_rows())
 
 
-def gateway_address():
-    """(host, port) of ANTHROPIC_BASE_URL from the environment or ~/.claude/settings.json, else None."""
-    url = os.environ.get("ANTHROPIC_BASE_URL")
+def gateway_address(engine="claude"):
+    """(host, port) the engine talks to, else None. Cursor: CURSOR_API_ENDPOINT or api2.cursor.sh, never the
+    Claude gateway. Claude: ANTHROPIC_BASE_URL from the environment or ~/.claude/settings.json."""
+    if engine == "cursor":
+        url = os.environ.get("CURSOR_API_ENDPOINT") or CURSOR_ENDPOINT
+    else:
+        url = os.environ.get("ANTHROPIC_BASE_URL")
     if not url:
         try:
             with open(os.path.join(os.path.expanduser("~"), ".claude", "settings.json"), encoding="utf-8") as handle:
@@ -185,11 +210,33 @@ def gateway_reachable(address, tries=3, wait=None):
     return False
 
 
+CREDIT_MARKERS = ("usage limit", "exceededbudget", "request higher limits", "out of credits", "insufficient credit",
+                  "credit balance", "spend budget", "quota", "rate limit", "limit reached", "actionrequirederror")
+
+
+def out_of_credits(output):
+    """True when an engine's output says the account is out of credits or over a limit (not a task failure)."""
+    text = (output or "").lower()
+    return any(marker in text for marker in CREDIT_MARKERS)
+
+
+def engine_order(flag):
+    """An explicit --engine, PM_SCHED_ENGINE, or a non-auto engine file pins ONE engine. Otherwise Claude first,
+    then Cursor only if Claude reports it is out of credits. Every run starts at Claude again, so it switches back
+    by itself when Claude credits refresh."""
+    pinned = chosen_engine(flag, default="auto")
+    if pinned == "auto":
+        return ["claude", "cursor"]
+    return [pinned] if pinned else None
+
+
 def failure_note(prompt, code, output):
     tail = " ".join((output or "").strip().splitlines()[-2:])[:200]
     if "ExceededBudget" in (output or ""):
         return (f"{prompt} exited {code}: the model gateway says the account is over its spend budget. "
-                f"Ask the gateway admin to reset or raise it. {tail}")
+                f"Ask the gateway admin to reset or raise it, or switch the engine to cursor. {tail}")
+    if "not logged in" in (output or "").lower():
+        return f"{prompt} exited {code}: the engine is not signed in (Cursor CLI: run `agent login` once). {tail}"
     return f"{prompt} exited {code}. {tail}"
 
 
@@ -253,6 +300,58 @@ def build_command(claude, prompt, task=""):
             "--allowedTools", ",".join(ALLOWED_TOOLS), "--append-system-prompt", UNATTENDED_NOTE]
 
 
+def cursor_prompt(prompt):
+    """The Cursor CLI has no system-prompt flag, so the rule 22 note leads the prompt, and the router file is
+    named in case print mode does not expand the slash command."""
+    command, _, rest = prompt.lstrip("/").partition(" ")
+    args = f" with the arguments `{rest}`" if rest else ""
+    return (f"{UNATTENDED_NOTE}\n\nRun the workbench command `{prompt}`: read `.claude/commands/{command}.md` "
+            f"and follow it{args}.")
+
+
+def build_cursor_command(agent, prompt, model=""):
+    # --force: print mode cannot answer approvals. --sandbox enabled: shell stays in the workspace, no network.
+    # No --approve-mcps, so MCP servers (Jira, Slack, Confluence) stay off in unattended runs.
+    chosen = ["--model", model] if model else []
+    return [agent, "-p", cursor_prompt(prompt), "--output-format", "text", "--force", "--trust",
+            "--sandbox", "enabled", "--workspace", ROOT, *chosen]
+
+
+def find_cursor_agent():
+    for name in ("cursor-agent", "agent"):
+        found = shutil.which(name)
+        if found:
+            return found
+    fallback = os.path.join(os.path.expanduser("~"), ".local", "bin", "cursor-agent")
+    return fallback if os.path.isfile(fallback) else "cursor-agent"
+
+
+def chosen_engine(flag, default="claude"):
+    """--engine, else PM_SCHED_ENGINE, else the first word of ~/.pm-workbench/scheduler-engine, else `default`."""
+    value = flag or os.environ.get("PM_SCHED_ENGINE", "")
+    if not value:
+        try:
+            with open(os.path.expanduser(ENGINE_FILE), encoding="utf-8") as handle:
+                value = next((line.split()[0] for line in handle if line.strip() and not line.startswith("#")), "")
+        except OSError:
+            value = ""
+    value = value.strip().lower() or default
+    return value if value in ENGINES or value == default else None
+
+
+def seed_catalog():
+    """Python-only safety net: any archived file the model run did not catalogue still gets a searchable row
+    (auto description from its name and text) so nothing is unfindable. Written descriptions stay the model's job."""
+    script = p("scripts", "research_catalog.py")
+    if not os.path.isfile(script):
+        return
+    try:
+        subprocess.run([sys.executable, script, "seed", "--root", ROOT], cwd=ROOT, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=300, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def run_script_task(task, dry_run=False):
     command = [sys.executable, *SCRIPT_TASKS[task]]
     if dry_run:
@@ -266,21 +365,33 @@ def run_script_task(task, dry_run=False):
         log_row(task, "skipped-running", note="previous script run still holds the lock")
         return 0
     started = time.time()
+    note = ""
     try:
         result = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, check=False)
-        out_dir = p(SCRIPT_OUTPUT)
-        if not os.path.islink(os.path.dirname(out_dir)):
-            os.makedirs(out_dir, exist_ok=True)
-            with open(os.path.join(out_dir, f"{task}.txt"), "w", encoding="utf-8") as handle:
-                handle.write(result.stdout or "")
+        save_output(task, result.stdout)
+        lines = (result.stdout or "").strip().splitlines()
         if result.returncode:
-            tail = " ".join((result.stdout or "").strip().splitlines()[-2:])[:200]
-            log_blocked(task, f"{' '.join(SCRIPT_TASKS[task])} exited {result.returncode}. {tail}")
+            tail = " ".join(lines[-2:])[:200]
+            note = f"{' '.join(SCRIPT_TASKS[task])} exited {result.returncode}. {tail}"
+            log_blocked(task, note)
+        else:
+            wrote = [line[len("wrote "):].strip() for line in lines if line.startswith("wrote ")]
+            note = f"wrote {wrote[-1]}" if wrote else ""
     finally:
         drop_lock(SCRIPT_LOCK)
-    log_row(task, "ok" if not result.returncode else "failed", result.returncode, int(time.time() - started))
+    log_row(task, "ok" if not result.returncode else "failed", result.returncode, int(time.time() - started), note)
     return 1 if result.returncode else 0
+
+
+def save_output(task, text):
+    """Keep the last run's full output in state/scheduled/<task>.txt; the logs only hold a two-line tail."""
+    out_dir = p(SCRIPT_OUTPUT)
+    if os.path.islink(os.path.dirname(out_dir)):
+        return
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, f"{task}.txt"), "w", encoding="utf-8") as handle:
+        handle.write(text or "")
 
 
 def main(argv=None):
@@ -292,6 +403,12 @@ def main(argv=None):
     parser.add_argument("--timeout-minutes", type=float, default=45, help="per prompt; 0 means no limit")
     parser.add_argument("--no-probe", action="store_true", help="do not check the model gateway first")
     parser.add_argument("--claude", default=os.environ.get("CLAUDE_BIN") or "claude")
+    parser.add_argument("--engine", choices=ENGINES, help="claude or cursor (default: PM_SCHED_ENGINE, then "
+                        "~/.pm-workbench/scheduler-engine, then claude)")
+    parser.add_argument("--cursor-agent", default=os.environ.get("CURSOR_AGENT_BIN") or "",
+                        help="Cursor CLI path (default: cursor-agent or agent on PATH, then ~/.local/bin)")
+    parser.add_argument("--cursor-model", default=os.environ.get("PM_SCHED_CURSOR_MODEL") or "",
+                        help="model for the Cursor engine (default: the account's default)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
@@ -307,16 +424,32 @@ def main(argv=None):
         print(f"Unknown task '{args.task}'. Known: {', '.join([*TASKS, *SCRIPT_TASKS])}", file=sys.stderr)
         return 2
     prompts = TASKS[args.task]
+    order = engine_order(args.engine)
+    if order is None:
+        print(f"Unknown engine. Known: {', '.join(ENGINES)}, auto", file=sys.stderr)
+        return 2
+    engine = order[0]
+    binaries = {"claude": args.claude, "cursor": args.cursor_agent or find_cursor_agent()}
+    binary = binaries[engine]
+
+    def command_for(prompt, which=None):
+        which = which or engine
+        if which == "cursor":
+            return build_cursor_command(binaries["cursor"], prompt, args.cursor_model)
+        return build_command(binaries["claude"], prompt, args.task)
+
     if args.dry_run:
         for prompt in prompts:
-            print(" ".join(repr(x) if " " in x else x for x in build_command(args.claude, prompt, args.task)))
+            print(" ".join(repr(x) if " " in x else x for x in command_for(prompt)))
         return 0
     os.chdir(ROOT)
     if os.path.exists(p(PAUSE)):
         log_row(args.task, "skipped-paused", note="state/PAUSE exists")
         return 0
     if runs_today() >= args.max_runs_per_day:
-        log_row(args.task, "skipped-cap", note=f"{args.max_runs_per_day} runs already today")
+        cause = last_failure_today()
+        note = f"{args.max_runs_per_day} runs already today"
+        log_row(args.task, "skipped-cap", note=f"{note}; last failure: {cause}"[:300] if cause else note)
         return 0
     if args.once_per_day and done_today(args.task):
         log_row(args.task, "skipped-done-today")
@@ -324,37 +457,60 @@ def main(argv=None):
     if args.if_new_inbox and not inbox_has_new():
         log_row(args.task, "skipped-nothing-new")
         return 0
-    if shutil.which(args.claude) is None and not os.path.isfile(args.claude):
-        log_row(args.task, "failed", 127, 0, "claude not found on PATH")
-        log_blocked(args.task, "claude command not found when the scheduler ran")
+    if shutil.which(binary) is None and not os.path.isfile(binary):
+        label = "claude" if engine == "claude" else "Cursor CLI (cursor-agent)"
+        log_row(args.task, "failed", 127, 0, f"{label} not found on PATH")
+        log_blocked(args.task, f"{label} command not found when the scheduler ran")
         return 1
-    address = None if args.no_probe else gateway_address()
+    address = None if args.no_probe else gateway_address(engine)
     if address and not gateway_reachable(address):
-        log_row(args.task, "skipped-offline", note=f"model gateway {address[0]}:{address[1]} not reachable")
+        log_row(args.task, "skipped-offline", note=f"{engine} endpoint {address[0]}:{address[1]} not reachable")
         return 0
     if not take_lock():
         log_row(args.task, "skipped-running", note="previous run still holds the lock")
         return 0
-    started, worst = time.time(), 0
+    started, worst, note, outputs, used = time.time(), 0, "", [], []
     timeout = args.timeout_minutes * 60 if args.timeout_minutes > 0 else None
     try:
         for prompt in prompts:
-            try:
-                result = subprocess.run(build_command(args.claude, prompt, args.task), cwd=ROOT, text=True, timeout=timeout,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-            except subprocess.TimeoutExpired:
-                worst = 124
-                log_blocked(args.task, f"{prompt} ran past {args.timeout_minutes:g} minutes and was stopped")
+            result = None
+            for which in order:
+                if which != order[0] and shutil.which(binaries[which]) is None and not os.path.isfile(binaries[which]):
+                    break
+                try:
+                    result = subprocess.run(command_for(prompt, which), cwd=ROOT, text=True, timeout=timeout,
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+                                            env={**os.environ, "PM_SCHEDULED_TASK": args.task})
+                except subprocess.TimeoutExpired:
+                    worst = 124
+                    note = f"{prompt} ran past {args.timeout_minutes:g} minutes and was stopped"
+                    log_blocked(args.task, note)
+                    result = None
+                    break
+                outputs.append(f"$ [{which}] {prompt}\n{result.stdout or ''}")
+                if which not in used:
+                    used.append(which)
+                if result.returncode and out_of_credits(result.stdout) and which != order[-1]:
+                    continue  # out of credits on this engine: try the next one for the same prompt
+                break
+            if worst == 124 or result is None:
                 break
             worst = worst or result.returncode
             if result.returncode:
-                log_blocked(args.task, failure_note(prompt, result.returncode, result.stdout))
+                note = failure_note(prompt, result.returncode, result.stdout)
+                log_blocked(args.task, note)
                 break
         if not worst and args.if_new_inbox:
             remember_inbox()
+        if len(order) > 1 and "cursor" in used:
+            why = "claude out of credits, fell back to cursor" if "claude" in used else "ran on cursor"
+            note = f"engine: {'+'.join(used)} ({why})" + (f" | {note}" if note else "")
     finally:
         drop_lock()
-    log_row(args.task, "ok" if not worst else "failed", worst, int(time.time() - started))
+        save_output(args.task, "\n".join(outputs))
+        if args.task in ("inbox-watch", "process-inbox"):
+            seed_catalog()
+    log_row(args.task, "ok" if not worst else "failed", worst, int(time.time() - started), note[:300])
     return 1 if worst else 0
 
 

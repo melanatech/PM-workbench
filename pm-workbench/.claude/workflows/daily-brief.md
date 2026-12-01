@@ -11,29 +11,23 @@ Context dependencies: soft: current-priorities, kr-metric-map | hard: none
 
 List these reads, then batch the independent ones in one turn. Sequence only a step that depends on an earlier result (the brief text depends on the counts). If this session already read a file, pass the distilled brief onward instead of re-reading the raw file. Re-reading the same file for a different task is fine; prompt caching makes that cheap. No session cache.
 
+**Bounded gather.** The brief runs on a small model whose context is already large before the first read. Do not open `registers/*.csv`, `logs/run-log.csv`, `logs/scheduled-runs.csv`, or a jira-reconcile file with Read, `cat`, or a `limit`: whole files put the run over the prompt limit. `python3 scripts/brief_digest.py --root <live>` reads them and prints the counts, themes, and capped lists below in a few kilobytes. If a line needs one more detail, Grep for that id; do not read the file.
+
 Independent (batch together):
 
-- `state/last-brief-date.txt`
-- `registers/evidence.csv` (rows since the last brief only)
-- `registers/commitments.csv` (due today or overdue)
+- `python3 scripts/brief_digest.py --root <live>` (since the last brief: evidence count and themes, commitments due today or overdue, initiatives whose last_updated is old for their stage, inbox counts by type and meetings waiting, latest jira-reconcile flags, unreviewed `outputs/todo-drafts/` and `outputs/todo-proposals/`, failed or skipped-paused scheduled runs, `BLOCKED:` lines)
 - `python3 scripts/todo_register.py counts`
 - `python3 scripts/todo_register.py reconcile --count`
-- `registers/initiatives.csv` (last_updated versus stage)
-- `inbox/` (counts by type)
-- latest `outputs/weekly/*-jira-reconcile.md` (open flags)
 - `reference/context/current-priorities.md`
 - `python3 scripts/context_health.py --root <live> --brief`
 - `python3 scripts/analysis_index.py stale --root <live> --living`
-- `outputs/todo-drafts/` and `outputs/todo-proposals/` (names and counts of what I have not reviewed)
-- `logs/scheduled-runs.csv` and `logs/run-log.csv` (`BLOCKED:` lines since the last brief)
-- `inbox/meetings/` and living context, for meetings that need prep
 - `python3 scripts/recurring_corrections.py --root <live>` when `state/usage-history.csv` exists
 
-**Session-start catch-up (before the brief).** Read the PM's own turns from the most recent previous session with `scripts/transcripts.py` (`iter_user_turns`; human turns only, so compaction summaries, tool results, and system notes are skipped). Add a line to `reference/context/pm-brain.md` only when her own turn literally says to remember it (rule 24; the rule is at the top of that file). Do not infer a remember-ask. Do not write an answer, a bug confirmation, or an investigation into the brain. This is judgment, not the keyword filter in `chat_harvest.py`. Do not condense the brain to hit a word count. About 750 words is fine. Drop a chat answer or a one-off decision, merge a duplicate into the file that already holds it, and mark a line a newer one supersedes as `(replaced <date>)`.
+**Session-start catch-up (before the brief).** Read the PM's own turns from the most recent previous session with `scripts/transcripts.py` (`iter_user_turns`; human turns only, so compaction summaries, tool results, and system notes are skipped). Print at most the last 30 turns, and only the first 1,000 characters of a longer turn (a pasted transcript or export), so the catch-up does not refill the context the digest saved. Add a line to `reference/context/pm-brain.md` only when her own turn literally says to remember it (rule 24; the rule is at the top of that file). Do not infer a remember-ask. Do not write an answer, a bug confirmation, or an investigation into the brain. This is judgment, not the keyword filter in `chat_harvest.py`. Do not condense the brain to hit a word count. About 750 words is fine. Drop a chat answer or a one-off decision, merge a duplicate into the file that already holds it, and mark a line a newer one supersedes as `(replaced <date>)`.
 
 Then write the brief from those results. Do not run the suggested commands.
 
-Summarize what's new since the last brief (check `state/last-brief-date.txt`; create it if absent), reading counts and deltas only — this is a digest, not a deep dive:
+Summarize what's new since the last brief (check `state/last-brief-date.txt`; create it if absent), reading counts and deltas only — this is a digest, not a deep dive. Every register, inbox, reconcile, overnight-work, and blocked-run line below comes from the `brief_digest.py` output:
 
 - New rows in `registers/evidence.csv` since last brief (count + one-line themes)
 - `registers/commitments.csv` — anything due today or overdue
@@ -68,6 +62,6 @@ Suggested: 1) /capture process-inbox  2) /sync jira-reconcile  3) prep for [meet
 
 **Stale living deliverables:** if `analysis_index.py stale --living` prints `stale: none`, omit the line. Otherwise list each PRD, brief, strategy, or roadmap with its `stale_since` and offer a refresh. Do not rewrite them from the brief.
 
-**Blocked scheduled runs:** read `logs/run-log.csv` for any `BLOCKED:` lines since the last brief and list each as a decision point with what the run needed (CLAUDE.md rule 22). Never re-run the blocked command from here — offer it.
+**Blocked scheduled runs:** take the `blocked:` lines from the `brief_digest.py` output (`BLOCKED:` rows in `logs/run-log.csv` since the last brief) and list each as a decision point with what the run needed (CLAUDE.md rule 22). Never re-run the blocked command from here — offer it.
 
 **Recurring corrections (when present):** if `state/usage-history.csv` exists, run `python3 scripts/recurring_corrections.py --root <live>` once. If it prints themes, add one short line under Suggested (e.g. "recurring: nonexistent_id — needs a hook, not another rule"). Skip silently when the script reports none.

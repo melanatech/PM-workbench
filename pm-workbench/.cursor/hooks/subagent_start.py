@@ -17,6 +17,7 @@ from _common import (  # noqa: E402
     emit,
     load_config,
     log_decision,
+    log_payload_keys,
     looks_like_shared_edit_task,
     project_root,
     prompt_has_design_header,
@@ -29,6 +30,7 @@ from dispatch_inject import DISPATCH_BLOCK_REF, MARKER  # noqa: E402
 def main() -> int:
     payload = read_stdin_json()
     root = project_root(payload)
+    log_payload_keys(root, "subagentStart", payload)
     config = load_config(root)
 
     task = payload.get("task") or payload.get("prompt") or payload.get("description") or ""

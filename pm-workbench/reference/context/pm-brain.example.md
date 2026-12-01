@@ -3,15 +3,16 @@ last_updated:
 
 # PM brain
 
-Working memory. `CLAUDE.md` imports this file with `@reference/context/pm-brain.md`, so
-Claude Code reloads it at session start and after `/compact` — the facts here survive a
-resume without anyone repeating them.
+How you think as a PM: your judgment, principles, bets, and taste. `CLAUDE.md` imports this
+file, and the dispatch hooks give it to every worker, so a draft is measured against how you
+think without anyone repeating it. Product facts and decisions (what shipped, the chosen
+surface, naming, scope) go in `reference/context/settled-facts.md`. Process and tool rules go
+in `reference/context/workflow-notes.md`.
 
-**How it gets written.** One scenario: you state or correct a standing fact in chat (a
-belief, preference, date, scope, owner, priority, roadmap rule, or taste note) so the next
-session does not re-ask or undo it. Claude writes that back here and updates every
-current-state register row that still states the old fact, in the same turn (Tier 1, no
-approval). One line: "Updated RISK-010, COM-010: …".
+**How it gets written.** One scenario: you literally say to remember something. Claude writes
+the line, in your words, to the file it belongs in (this one only when it is about how you
+think) and updates every current-state register row that still states the old fact, in the
+same turn (Tier 1, no approval). One line: "Updated RISK-010, COM-010: …".
 At session start, partner mode and `/brief daily-brief` reread your turns for standing
 facts that are missing. They do not copy an answer or an investigation into this file.
 
@@ -40,22 +41,15 @@ on the old one.
 
 -
 
-## Settled product facts
+## How you build a roadmap
 
-Things that are decided and should never be re-litigated or re-asked: what has shipped,
-what the chosen surface is, what is in scope for you to touch, what the naming is.
-
--
-
-## Roadmap rules
-
-How you want a roadmap expressed: deliverable names rather than themes, the time
-granularity, the column scheme and how items are ordered inside a column, and which
-items are yours to move.
+The principles behind a roadmap: deliverable names rather than themes, the time
+granularity, the column scheme and how items rank inside a column, and what counts as an
+item versus a dependency. Which items are decided goes in settled-facts.
 
 -
 
-## Taste notes
+## Judgment and taste
 
 What you praised and what you rejected, quoted briefly, with the date. This is what a
 draft gets measured against before you see it. Not a session log and not a ticket backlog.

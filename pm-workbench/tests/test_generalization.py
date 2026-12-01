@@ -36,6 +36,12 @@ class GeneralizationTests(unittest.TestCase):
         self.assertIn("email address", labels)
         self.assertEqual(check_kit_generic.scan_text("See /Users/someone/x and a@example.com", terms), [])
 
+    def test_case_sensitive_name_spares_the_lowercase_word(self):
+        term = check_kit_generic._word("Widget", ignore_case=False)
+        self.assertEqual(check_kit_generic.scan_text("use a widget here", [("Widget", term)]), [])
+        hits = check_kit_generic.scan_text("ship Widget next", [("Widget", term)])
+        self.assertEqual([h[2] for h in hits], ["Widget"])
+
     def test_named_surfaces_point_at_aliases_not_a_company_workbook(self):
         claude = (WORKBENCH / "CLAUDE.md").read_text(encoding="utf-8")
         self.assertIn("workspace-aliases", (WORKBENCH / ".claude/skills/authority-lookup/SKILL.md").read_text(encoding="utf-8"))

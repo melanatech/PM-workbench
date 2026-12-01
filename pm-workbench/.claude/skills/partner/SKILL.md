@@ -17,7 +17,7 @@ If this session is not on Opus, say so in one line and offer `/model opus` befor
 
 ## 1. Load
 
-- Read `reference/context/pm-brain.md` in full. It holds only what the PM literally said to remember. The rule is at the top of that file.
+- Read `reference/context/pm-brain.md` (how the PM thinks) and `reference/context/settled-facts.md` (what they settled) in full. Both hold only what the PM literally said to remember. The rule is at the top of `pm-brain.md`.
 - Read `reference/gold-standards/README.md` and the framing and design standards it lists. If the folder does not exist yet, say so in one line and continue.
 - Read `principal-lens.md` beside this file.
 - **Catch up on the last session.** Read the PM's own turns from the most recent previous session using `scripts/transcripts.py` (`iter_user_turns`; human turns only, so compaction summaries, tool results, and system notes are skipped). Add a line to `reference/context/pm-brain.md` only when their own turn literally says to remember it (the rule is at the top of that file). A dated line, in their words. Do not infer a remember-ask from a correction, a decision, or something the agent said. Do not reconstruct an answer, a bug confirmation, or an investigation into the brain.

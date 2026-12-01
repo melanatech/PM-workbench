@@ -77,7 +77,7 @@ Citing a file as an **input** ("I used the 10-05 digest + the archive transcript
 
 ### 6b. User-injected context (CLAUDE.md rule 24)
 
-Applies outside capture workflows too (including after meeting-prep or "what happened on…"). One scenario: the PM literally says to remember something. The rule is at the top of `reference/context/pm-brain.md`. Update that file and every current-state register row that still states the old fact, in the same turn. Do not ask whether she wants it remembered. One line: "Updated RISK-010, COM-010, TODO-022: …". Anything she did not say to remember is not this scenario (see `_fan-out.md` Rule 24). Replace the stale wording and record the previous wording and date in the existing note, or the supersession column CONNECTIONS.md already names; use a superseded status when the register has one. Do not delete rows or add a column. History registers append a superseding row; do not rewrite them. Later drafts cite the current wording only. A sentence the PM just said resolves a conflict (rule 8). Tier 3 still covers a date, scope, owner, or commitment the model would be inventing, and anything sent or any customer contact. When she said to remember it, write it in that turn. When she did not, leave it out of pm-brain.
+Applies outside capture workflows too (including after meeting-prep or "what happened on…"). One scenario: the PM literally says to remember something. The rule is at the top of `reference/context/pm-brain.md`. Write the line where it belongs (how the PM thinks: `pm-brain.md`; a product fact or decision: `settled-facts.md`; a process rule: `workflow-notes.md`, all in `reference/context/`) and update every current-state register row that still states the old fact, in the same turn. Do not ask whether she wants it remembered. One line: "Updated RISK-010, COM-010, TODO-022: …". Anything she did not say to remember is not this scenario (see `_fan-out.md` Rule 24). Replace the stale wording and record the previous wording and date in the existing note, or the supersession column CONNECTIONS.md already names; use a superseded status when the register has one. Do not delete rows or add a column. History registers append a superseding row; do not rewrite them. Later drafts cite the current wording only. A sentence the PM just said resolves a conflict (rule 8). Tier 3 still covers a date, scope, owner, or commitment the model would be inventing, and anything sent or any customer contact. When she said to remember it, write it in that turn. When she did not, leave it out of pm-brain.
 
 - **Silent when empty:** no assumptions stated, no prior-decision change, no Jira/tickets, no drafts, no new register rows, "nothing excluded for relevance," unconfigured access paths. Write those only when they are a finding (a conflict, a missing owner, a ticket that disagrees) or a decision for me. **Exception:** if capture/meeting named PM-scoped product work and `initiatives.csv` has no matching row, that is a finding — seed the INIT- row (do not stay silent because the register was empty).
 - **Do not narrate plumbing.** Do not explain that the kit clone has no live `.claude` data, that the Stop hook will write the run log, that "the run log row comes from the Stop hook," that you are about to read `routes.json`, or that you skipped a duplicate row — unless the project folder is wrong and work would land in the wrong place. Router setup and run-log bookkeeping stay in thinking; chat gets only the Standard one-liner (when applicable), then the runner's RESULT/PROPOSALS/QUESTIONS pasted once.
@@ -110,6 +110,10 @@ Governing rules for every mode:
 - **No auto-revise loops.** A workflow proposes; it does not silently re-run itself to improve the output. Revision is the PM's call.
 - **Compact fallback.** Only when usage or API budget is actually low, not because a document is long. Then finish with no extra agents, and say so. Prefer a heavy-read subagent before compact fallback.
 
+## Shared briefs: digest first
+
+A brief or plan that more than one agent reads (a `_shared-brief.md`, a consolidated PLAN, a wave brief) goes through `python3 scripts/file_digest.py <file>` once, and each dispatch prompt names the `.digest.md` and the line range the agent needs, not the whole file. The agent opens the full file only for those lines. Regenerate the digest after the source changes (`--check` says when it is stale). `python3 scripts/file_digest.py --list-big outputs` lists files over 40 KB with no digest.
+
 ## Model routing
 
 `.claude/workflows/routes.json` is the single source of truth for which model each workflow runs on. Change a model there, not in the workflow file. `/quick-close` and `/todo` are their own commands.
@@ -117,6 +121,8 @@ Governing rules for every mode:
 - **Haiku** — `/quick-close`, `/todo`, and the workflows `get-started`, `daily-brief`, `rotate-registers`, `workbench-health`. `/todo propose`, `/todo work`, `/todo plan`, `/todo dispatch`, and `/todo reconcile` hand judgment to the sonnet `todo-worker`.
 - **Sonnet** — day-to-day default (meetings, tracker hygiene, discovery, OKRs, updates, prototypes, launches). `roadmap-build` is sonnet here.
 - **Opus** — `prd-package`, `strategy-refresh`, `experiment-package`. A Deep run of `roadmap-build` dispatches the runner on opus after the usage estimate and a yes. Leave that workflow's `routes.json` entry on sonnet.
+
+Model routing is enforced, not advised. `.claude/hooks/enforce_model_routing.py` blocks any Agent call that names no model, uses `fork`, asks for a fable or mythos model, or asks for Opus without a routed reason. The block message carries a cost estimate. Take it to the PM, wait for a yes, then write a timed `opus_until` to `state/model-exceptions.json`. Use `haiku` for reading, extracting and bulk writing, and `sonnet` for judgment and drafting. Full opus fan-out is allowed once the PM has said yes. There is no cap on parallel agents.
 
 A router adds a pause, never removes one. Standard prints one line then dispatches. Deep prints a usage estimate and waits. Say `inline` to run the workflow in the current session. `/model` is a session command for the PM; the agent does not switch its own model mid-response.
 
@@ -175,9 +181,26 @@ Workflow defaults:
 
 `roadmap-build` is `.claude/workflows/roadmap-build.md`. Its Publish step points at the section below. Do not invent a second procedure.
 
+## Checks by output kind
+
+Which checks a file gets depends on what it is and who reads it, not on its folder. `.claude/output-kinds.json` lists the kinds (leadership update, strategy doc, PRD, Jira draft, comment on another owner's item, Confluence body, Slack message, support doc, handoff, public cut, readout, team plan, shared page, working board, change plan, working notes, sidecar, query result, machine file, stale copy) and the checks each one gets. Workspace-specific patterns go in `reference/context/output-kinds.local.json`. `python3 scripts/output_kinds.py classify <path>` names a file's kind and checks. A workflow names the kind it writes. It does not list checks.
+
+Both editors run the checks from the table with the same code: the Cursor hooks in `.cursor/hooks/`, and in Claude Code `.claude/hooks/output_gates.py` (after each write, after a draft-reviewer task, and at stop). The checks:
+
+- **review**: `draft-reviewer` (§ Voice check).
+- **numbers**: the number gate (§ Publish). `required` means the kind needs a ledger once it has numbers; `if_ledger` means the gate runs only when a ledger exists.
+- **claims**: people and absence claims cite a source. `inline` means in the sentence. `sidecar` means in the sentence, the number ledger, or the `.sources.md` next to the file. Leadership updates and strategy docs use `sidecar`, so the reader sees no citations.
+- **product_rules**: the standing rules in `reference/context/product-rules.json`.
+- **labels**: no register ids, workspace paths, or internal tags.
+- **design_preserved**: an existing page keeps its design. **impeccable**: the Impeccable craft pass when building or restyling. **guardrails**: the company design-system guardrails check, for prototypes and customer UI only, not working boards.
+- **result_real**: a saved query result is not an error, a setup log, or all zeros.
+- **ownership** and **approval** are judgment rules: comment on another owner's item and never rewrite it; nothing is posted or sent without the PM's yes.
+
+A file that matches no kind is checked as a human-facing doc and the hook warns; add a pattern for it. Stale copies (`.pre-*`, `* copy.*`, `-backup/`, a first line of SUPERSEDED) get no checks: `python3 scripts/output_kinds.py stale --move` moves them to `archive/` at the same path and repoints links to them.
+
 ## Voice check
 
-Before the PM sees a team-facing draft, run `python3 scripts/check_voice.py` on it. The check lists every problem in one pass. Fix that whole list, then run the check once more to confirm. A plain scope cut can stand. The write hook runs the same check and refuses the save when the draft fails. If the check did not run, save the draft and say so.
+Before the PM sees a human-facing draft, an AI reviewer judges it: the `draft-reviewer` subagent (Sonnet), once per changed file; dispatch one per file in parallel. For a finished deliverable another person will read (PRD, roadmap or Jira plan, Confluence page, leadership update, strategy memo), after those findings are fixed and the PM's revisions are done, dispatch `final-reviewer` (Opus) once over the whole set. It is not run per draft, not before revisions settle, and not in Fast. Give it the file, the earlier version when you kept one, every instruction the PM gave about the draft in this chat (verbatim, oldest first), the template or workflow it follows, and the audience. It checks that each instruction holds as a principle everywhere it applies, that nothing unasked was added or changed, that the template's own guidance is followed, and that each line reads easily on the first pass for that reader. Fix each finding that holds, and in the reply name any you did not apply. The Cursor stop hook requires the review for every changed file whose output kind has `review` (§ Checks by output kind). `python3 scripts/check_voice.py` runs the same readability judgment through the CLI when it can; its phrase list only produces hints for the judge and never fails a draft. Design-preserved and number-consistency do not judge prose.
 
 ## Publish
 

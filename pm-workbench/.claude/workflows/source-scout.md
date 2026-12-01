@@ -12,7 +12,7 @@ Question: $ARGUMENTS
 
 1. State the question in one sentence.
 2. Name the grain: person, session, event, case, or transaction. Use the words this workspace already uses for those grains.
-3. Write keyword sets for the catalog sweep (table names, then column names).
+3. Write keyword sets for the catalog sweep (table names, then column names). For reporting questions, add: reporting, reports, statements, export, csv, download, analytics, dashboard, reconciliation, reconcile, filter, breakdown, data, numbers.
 4. Sweep the catalog the connected warehouse exposes. Record the query text.
 5. For each plausible table, run a one-day existence count. Do not scan a month.
 6. Look for a join key back to the accepted identity spine for this workspace.

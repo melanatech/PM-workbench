@@ -7,7 +7,7 @@ Execution mode: **standard** (fast=0 reviewers, standard=1–2, deep=full panel 
 
 Research package for: $ARGUMENTS
 
-**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`. If hits already cover this research question, reuse and say so before designing a new study.
+**Step 0 — preflight:** `python3 scripts/context_preflight.py --root <live> --topic "$ARGUMENTS"`. If hits already cover this research question, reuse and say so before designing a new study. Hits include uploaded research from the catalog; run the Workspace search rule (`_operator-rules.md`) before saying nothing exists.
 
 **Before designing anything, dispatch `internal-docs-reader`** to check `reference/user-research/` and the shared drive/wiki for prior research on this same question — no point re-running a study that already exists, and prior findings sharpen the screener and moderator guide. Then → `outputs/research/[name]/`:
 

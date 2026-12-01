@@ -47,11 +47,13 @@ This claim does not move a ticket and does not prove what users see (see Deploy 
 
 **Deploy lag:** code at a commit is not proof of what customers see (flags, shared packages, lagging `main`). Flag those gaps when the claim is about live UI.
 
+**Lookup order** (finding sources, not ranking a conflict): uploaded material in `reference/` and `archive/`, then previous outputs newest first, then their tracker and wiki links, then registers as an index. Cite the source file, not the register row; a row older than its source is stale and says so. Detail: authority-lookup skill, Rule 25.
+
 **Cache-first:** prefer a dated analysis that already cites a primary source (`state/analysis-index.csv` / `context_preflight.py`) over re-reading `repos/` blank-slate. Reuse must carry the analysis's `primary_sources` forward, not treat the digest as the authority.
 
 Corollary: **recency ≠ authority for decisions and ideas.** A hallway Slack comment does not override an approved PRD; newer opinion earns a "possible pending change" flag, not a silent scope update.
 
-**Learning pages** (`learning/[area].md`, `learning/entities/`) are compiled summaries with source paths — never invent entity resolvers for unnamed gaps, and never treat them as overrides of DEC/COM/RISK/EV registers or approved PRDs.
+**Learning pages** (`learning/[area].md`, `learning/entities/`) are compiled summaries with source paths — never invent entity resolvers for unnamed gaps, and never treat them as overrides of the sources behind DEC/COM/RISK/EV rows or approved PRDs.
 
 **Exception — dated internal numbers:** for metric values from internal documents (leadership/metric decks, wiki metric pages, exports) that carry an as-of or report date, treat the **most recent as_of_date** as the best available reading of that series unless a same-definition live dashboard contradicts it. Still surface definition conflicts (e.g. one KR vs a split cohort of the same name) and ask which is official — do not silently merge unlike metrics. This exception does **not** apply to web search or unverified external pages.
 

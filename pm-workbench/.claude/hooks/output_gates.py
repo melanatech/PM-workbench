@@ -27,7 +27,7 @@ from pathlib import Path
 REPEAT_LIMIT = 1
 SENT_KEY = "claude_stop_sent"
 REVIEW_COUNT_KEY = "claude_review_count"
-MAX_REVIEWS_PER_FILE = 3  # per chat; the PM asked for a cap of 5 or fewer
+MAX_REVIEWS_PER_FILE = 2  # per chat; matches guard_runs.py REVIEW_CAP, so the Stop hook stops asking after the second review
 
 
 def load_gates(root: Path):

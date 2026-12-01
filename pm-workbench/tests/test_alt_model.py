@@ -46,9 +46,10 @@ class Routes(unittest.TestCase):
     def test_the_cheapest_tier_does_the_check_and_the_top_tier_is_never_a_default(self):
         alt = alt_model.load_alt()
         self.assertEqual(alt_model.lane_family(alt, task="voice-check"), "luna")
-        for task in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan", "brainstorm"):
+        for task in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan"):
             self.assertEqual(alt_model.lane_family(alt, task=task), "terra")
-        self.assertNotIn(alt["lanes"]["top"], {alt["lanes"][lane] for lane in alt["task_lanes"].values()})
+        self.assertEqual(alt_model.lane_family(alt, task="brainstorm"), "claude:sonnet")
+        self.assertNotIn(alt["lanes"]["top"], {alt["lanes"][lane] for lane in alt["task_lanes"].values() if lane in alt["lanes"]})
 
     def test_an_unknown_task_or_lane_stops_with_a_message(self):
         alt = alt_model.load_alt()
@@ -88,12 +89,22 @@ class SyncCodex(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def test_a_claude_task_resolves_to_its_alias_and_runs_without_the_gateway(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = Path(tmp) / "p.md"
+            prompt.write_text("Brainstorm.")
+            script = str(KIT / "scripts" / "alt_model.py")
+            env = {**os.environ, "ALT_MODEL_FAKE_REPLY": "Ideas."}
+            self.assertEqual(subprocess.run([sys.executable, script, "resolve", "--task", "brainstorm"], capture_output=True, text=True, env=env).stdout.strip(), "claude:sonnet")
+            out = subprocess.run([sys.executable, script, "ask", "--task", "brainstorm", "--prompt-file", str(prompt)], capture_output=True, text=True, env=env)
+            self.assertEqual((out.returncode, out.stdout.strip()), (0, "Ideas."))
+
     def test_ask_prints_the_reply_and_exits_zero_with_a_fake_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             prompt = Path(tmp) / "p.md"
             prompt.write_text("Write one line.")
             env = {**os.environ, "ALT_MODEL_FAKE_REPLY": "A line."}
-            out = subprocess.run([sys.executable, str(KIT / "scripts" / "alt_model.py"), "ask", "--task", "brainstorm", "--prompt-file", str(prompt)],
+            out = subprocess.run([sys.executable, str(KIT / "scripts" / "alt_model.py"), "ask", "--task", "generic-writing", "--prompt-file", str(prompt)],
                                  capture_output=True, text=True, env=env)
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(out.stdout.strip(), "A line.")

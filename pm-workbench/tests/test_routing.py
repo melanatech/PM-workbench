@@ -650,7 +650,7 @@ class AltModelsTests(unittest.TestCase):
         for expected in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan", "voice-check", "brainstorm"):
             self.assertIn(expected, alt["task_lanes"])
         for task, lane in alt["task_lanes"].items():
-            self.assertIn(lane, alt["lanes"], task)
+            self.assertTrue(lane in alt["lanes"] or lane in {"claude:sonnet", "claude:haiku", "claude:opus"}, task)
 
     def test_claude_agents_never_name_a_non_claude_model(self):
         for path in (WORKBENCH / ".claude" / "agents").glob("*.md"):

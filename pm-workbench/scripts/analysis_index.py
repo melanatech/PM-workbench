@@ -49,6 +49,7 @@ KINDS = {
     "instrumentation",
     "events",
     "code-dive",
+    "api-spike",
     "product-flow",
     "discovery",
     "competitive",

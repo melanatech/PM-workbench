@@ -98,6 +98,7 @@ WORKFLOWS = {
     "competitive-scan",
     "learn-product-flow",
     "code-dive",
+    "api-spike",
     "explore-brief",
     "prd-package",
     "prototype-build",

@@ -7,7 +7,7 @@
     "haiku": "claude-4.5-haiku-thinking",
     "inherit": "inherit"
   },
-  "_alt_models_note": "Non-Claude models, named by FAMILY, never by version. scripts/alt_model.py resolves a family to the newest id the gateway or Cursor lists. Families by tier: luna = cheap, terra = mid, sol = high, astra = top (priced above Opus; use only when the PM asks for it by name). task_lanes picks the cheapest tier that does the job: a rubric check is cheap, drafting is mid. Raise a task a tier only after a side-by-side on that task. Claude Code subagents stay Claude-only (the routing hook blocks anything else); Claude Code and Cursor reach these models through `python3 scripts/alt_model.py ask --task <task> --prompt-file <file>`. Codex's default family is codex_family; `alt_model.py sync-codex` writes its newest id.",
+  "_alt_models_note": "Non-Claude models, named by FAMILY, never by version. scripts/alt_model.py resolves a family to the newest id the gateway or Cursor lists. Families by tier: luna = cheap, terra = mid, sol = high, astra = top (priced above Opus; use only when the PM asks for it by name). task_lanes picks the cheapest tier that does the job: a rubric check is cheap, drafting is mid, and brainstorms run on Claude Sonnet (`claude:sonnet`), which wrote the most useful ideas in the 2026-12-01 side-by-side. Raise a task a tier only after a side-by-side on that task. Claude Code subagents stay Claude-only (the routing hook blocks anything else); Claude Code and Cursor reach these models through `python3 scripts/alt_model.py ask --task <task> --prompt-file <file>`. Codex's default family is codex_family; `alt_model.py sync-codex` writes its newest id.",
   "alt_models": {
     "provider": "gpt",
     "lanes": {
@@ -23,7 +23,7 @@
       "human-facing-draft": "mid",
       "external-review-draft": "mid",
       "prototype-design-plan": "mid",
-      "brainstorm": "mid"
+      "brainstorm": "claude:sonnet"
     },
     "codex_family": "sol"
   },
@@ -105,6 +105,10 @@
       },
       "code-dive": {
         "path": ".claude/workflows/code-dive.md",
+        "model": "sonnet"
+      },
+      "api-spike": {
+        "path": ".claude/workflows/api-spike.md",
         "model": "sonnet"
       },
       "explore-brief": {

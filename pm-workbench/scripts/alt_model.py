@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Non-Claude models by family, never by version number. Standard library only.
 
+A task whose lane is `claude:<alias>` (brainstorms) runs on that Claude model through `claude -p` instead of a gateway model.
+
 routes.json `alt_models` names a family per lane (luna = cheap, terra = mid, sol = high, astra = top). This script
 resolves a family to the newest id a source actually lists, so a new release is picked up with no edit, and an old
 one is never named. Tiers: luna cheap, terra mid, sol high, astra top. Each task takes the cheapest tier that does it. It can also send one prompt to that model through an Anthropic-compatible gateway, so any chat,
@@ -114,6 +116,8 @@ def lane_family(alt: dict, lane: str = "", task: str = "") -> str:
         lane = (alt.get("task_lanes") or {}).get(task, "")
         if not lane:
             raise SystemExit(f"task '{task}' has no lane in routes.json alt_models.task_lanes")
+    if lane.startswith("claude:"):
+        return lane  # a Claude alias: this task runs on Claude, not on a gateway model
     family = alt["lanes"].get(lane)
     if not family:
         raise SystemExit(f"lane '{lane}' is not in routes.json alt_models.lanes: {', '.join(alt['lanes'])}")
@@ -167,6 +171,28 @@ def sync_codex(config: Path, alt: dict, ids: list[str] | None = None, dry_run: b
     return match.group(1), new
 
 
+def ask_claude(alias: str, prompt: str, system: str = "") -> int:
+    """One prompt on a Claude alias: no tools, no saved session. Same call shape as the voice judge's Claude fallback."""
+    if "ALT_MODEL_FAKE_REPLY" in os.environ:
+        print(os.environ["ALT_MODEL_FAKE_REPLY"])
+        return 0
+    cmd = ["claude", "-p", prompt, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+           "--system-prompt", system or "You are drafting a document. Reply with the draft only.",
+           "--no-session-persistence", "--model", alias, "--permission-mode", "dontAsk"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd="/tmp", stdin=subprocess.DEVNULL,
+                             env={**os.environ, "SESSION_MEMORY_INTERNAL": "1"})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"claude {alias} unavailable: {exc}", file=sys.stderr)
+        return UNAVAILABLE
+    if out.returncode or not out.stdout.strip():
+        print(f"claude {alias} unavailable: {(out.stderr or out.stdout).strip()[:200]}", file=sys.stderr)
+        return UNAVAILABLE
+    sys.stdout.write(out.stdout if out.stdout.endswith("\n") else out.stdout + "\n")
+    print(f"[claude {alias}]", file=sys.stderr)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -189,6 +215,12 @@ def main(argv=None) -> int:
         print("Codex model already current" if change is None else f"Codex model: {change[0]} -> {change[1]}" + (" (dry run)" if args.dry_run else ""))
         return 0
     family = args.family or lane_family(alt, args.lane, args.task)
+    if family.startswith("claude:"):
+        alias = family.split(":", 1)[1]
+        if args.cmd == "resolve":
+            print(family)
+            return 0
+        return ask_claude(alias, Path(args.prompt_file).read_text(encoding="utf-8"), args.system)
     ids = [] if "ALT_MODEL_FAKE_REPLY" in os.environ and args.cmd == "ask" else None
     model = resolve(family, args.source, alt, ids) if ids is None else f"gpt-fake-{family}"
     if not model:

@@ -112,7 +112,8 @@
           "*-BRIEF.md"
         ],
         "paths": [
-          "*/_*/*"
+          "*/_*/*",
+          "outputs/spikes/*/evidence/*"
         ]
       },
       "checks": {}
@@ -391,7 +392,8 @@
           "*results-memo*.md",
           "*-story.md",
           "*-baseline.md",
-          "*session-report*.md"
+          "*session-report*.md",
+          "*spike-verdict.md"
         ],
         "paths": [
           "outputs/analyses/*.md",

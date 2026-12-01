@@ -97,6 +97,7 @@ The six cluster commands (`/capture`, `/brief`, `/sync`, `/discover`, `/build`, 
 | Duty | Workflow(s) |
 |---|---|
 | Learning platform/flows/data | `/discover learn-product-flow` + `/discover code-dive` |
+| Prove an integration works before eng scopes a sprint | `/discover api-spike` (contract from code or docs → stub → product flow run against it → verdict that says which evidence level it reached; a sandbox call only with your approval) |
 | Discovery → documented strategy input | `/discover discovery` (chat/support/behavior-analytics + user research docs, in parallel) |
 | Finding & recruiting users | `/discover research-plan` (dashboards/behavior analytics/Jira + existing persona/research docs — produces criteria and questions, never a list of people) |
 | Pre-PRD product / check-in brief | `/discover explore-brief` (same `prd-context-gatherer` → problem frame → options → `drafts/…-product-brief.md`; not a full PRD) |

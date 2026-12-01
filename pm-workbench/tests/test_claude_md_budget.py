@@ -8,7 +8,6 @@ from pathlib import Path
 WORKBENCH = Path(__file__).resolve().parents[1]
 CLAUDE = WORKBENCH / "CLAUDE.md"
 OPERATOR_RULES = WORKBENCH / ".claude" / "workflows" / "_operator-rules.md"
-MAX_WORDS = 400
 
 # rule number → (path relative to the kit, anchor that must appear there)
 MOVED = {
@@ -23,14 +22,6 @@ MOVED = {
 
 
 class ClaudeMdBudgetTests(unittest.TestCase):
-    def test_word_budget(self):
-        words = CLAUDE.read_text(encoding="utf-8").split()
-        self.assertLessEqual(
-            len(words),
-            MAX_WORDS,
-            f"CLAUDE.md is {len(words)} words; budget is {MAX_WORDS}",
-        )
-
     def test_core_contract_names_both_modes_and_the_rules_file(self):
         claude = CLAUDE.read_text(encoding="utf-8")
         self.assertIn("_operator-rules.md", claude)

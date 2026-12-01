@@ -74,7 +74,7 @@ You type one of eight commands. Six are routers over the workflows in `routes.js
 | `/capture` | `meeting-closeout`, `process-inbox` |
 | `/brief` | `get-started`, `context-setup`, `daily-brief`, `return-brief`, `meeting-prep` |
 | `/sync` | `jira-reconcile`, `ripple-check`, `context-reconcile`, `roadmap-update`, `rotate-registers` |
-| `/discover` | `discovery`, `research-plan`, `research-package`, `competitive-scan`, `learn-product-flow`, `code-dive`, `explore-brief` |
+| `/discover` | `discovery`, `research-plan`, `research-package`, `competitive-scan`, `learn-product-flow`, `code-dive`, `api-spike`, `explore-brief` |
 | `/build` | `prd-package`, `prototype-build`, `prd-prototype-sync`, `experiment-package`, `experiment-analyze`, `launch-package` |
 | `/report` | `weekly-update`, `okr-refresh`, `strategy-refresh`, `roadmap-build`, `workbench-health`, `monthly-review`, `ship-signal` |
 
@@ -122,6 +122,7 @@ Plain language that matches a row **is** an instruction to run that workflow. Co
 | "Update the strategy doc" / "strategy refresh" | `/report strategy-refresh` |
 | "I need to understand how X works" (product) | `/discover learn-product-flow` then often `/discover code-dive` |
 | "How does X work in the code" / "code dive" | `/discover code-dive` |
+| "Stub out the API" / "prove the integration works before eng scopes it" / "API spike" / "can we integrate with X" | `/discover api-spike` |
 | "The registers are getting huge" | `/sync rotate-registers` |
 | "How is the workbench itself doing" / "what do I actually use" | `/report workbench-health` |
 | "Is the workbench helping" / monthly check on dropped balls and decision quality | `/report monthly-review` |

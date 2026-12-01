@@ -32,6 +32,7 @@ echo "25) Return-to-work brief (one-time)"
 echo "26) Workbench health (what do I actually use)"
 echo "27) Monthly review (dropped balls, decision quality)"
 echo "28) To-do list (add, list, done, propose, sweep...)"
+echo "29) API spike (stub an integration, prove what is established)"
 echo ""
 read -p "Pick a number: " choice
 read -p "Extra details (optional, press Enter to skip): " args
@@ -53,6 +54,7 @@ case $choice in
   26) cmd="/report workbench-health";;
   27) cmd="/report monthly-review $args";;
   28) cmd="/todo $args";;
+  29) cmd="/discover api-spike $args";;
   *) echo "Not a valid choice."; exit 1;;
 esac
 

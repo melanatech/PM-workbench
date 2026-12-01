@@ -71,6 +71,7 @@ KIND_HINTS = (
     ("instrumentation", ("instrument", "instrumentation", "tracking")),
     ("events", ("event", "events", "analytics-events")),
     ("code-dive", ("code-dive", "code dive", "code-findings")),
+    ("api-spike", ("api-spike", "api spike", "spike-verdict")),
     ("product-flow", ("product-flow", "learn-product")),
     ("competitive", ("competitive", "competitor")),
     ("web-search", ("web-search", "state/web-search")),

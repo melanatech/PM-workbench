@@ -79,7 +79,7 @@ def user_text(row: dict) -> str:
     return ""
 
 
-def claude_sessions(root: Path, home: Path, since: dt.datetime):
+def claude_sessions(root: Path, home: Path, since: dt.datetime, until: dt.datetime | None = None):
     base = home / ".claude" / "projects" / ("-" + slug(root))
     for path in sorted(base.glob("*.jsonl")):
         turns, cost, by_model, started, ended, agents, headless = [], 0.0, collections.Counter(), None, None, 0, True
@@ -91,6 +91,8 @@ def claude_sessions(root: Path, home: Path, since: dt.datetime):
                 except ValueError:
                     continue
                 when = ts(row.get("timestamp") or "")
+                if until and when and when >= until:
+                    continue
                 if row.get("type") == "user" and not row.get("isSidechain") and not row.get("isMeta"):
                     if row.get("entrypoint") != "sdk-cli":
                         headless = False
@@ -119,6 +121,9 @@ def claude_sessions(root: Path, home: Path, since: dt.datetime):
                 except ValueError:
                     continue
                 msg = row.get("message") or {}
+                sw = ts(row.get("timestamp") or "")
+                if until and sw and sw >= until:
+                    continue
                 if row.get("type") == "assistant" and msg.get("usage") and price(msg.get("model")):
                     seen["sub:" + str(msg.get("id") or row.get("uuid"))] = (msg["model"], msg["usage"])
         for model, u in seen.values():
@@ -194,9 +199,9 @@ def money(x: float) -> str:
     return f"${x:,.0f}" if x >= 10 else f"${x:,.2f}"
 
 
-def build(root: Path, home: Path, since: dt.datetime, kit: Path | None) -> str:
-    now = dt.datetime.now()
-    claude = list(claude_sessions(root, home, since))
+def build(root: Path, home: Path, since: dt.datetime, kit: Path | None, until: dt.datetime | None = None) -> str:
+    now = until or dt.datetime.now()
+    claude = list(claude_sessions(root, home, since, until))
     people = [s for s in claude if not s["headless"] and s["turns"]]
     jobs = [s for s in claude if s["headless"]]
     judged = facets(home)
@@ -293,13 +298,15 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     ap.add_argument("--home", default=os.path.expanduser("~"))
     ap.add_argument("--since", help="YYYY-MM-DD (default: 30 days ago)")
+    ap.add_argument("--until", help="YYYY-MM-DDTHH:MM cutoff, so a finished review's numbers stop moving")
     ap.add_argument("--kit", help="kit repo path for the git log (default: the scripts folder's real location)")
     ap.add_argument("--out", help="write the pack here instead of printing it")
     args = ap.parse_args(argv)
     root = Path(args.root).expanduser()
     since = dt.datetime.fromisoformat(args.since) if args.since else dt.datetime.now() - dt.timedelta(days=30)
     kit = Path(args.kit) if args.kit else Path(os.path.realpath(__file__)).parents[1]
-    pack = build(root, Path(args.home), since, kit)
+    until = dt.datetime.fromisoformat(args.until) if args.until else None
+    pack = build(root, Path(args.home), since, kit, until)
     if args.out:
         out = Path(args.out) if Path(args.out).is_absolute() else root / args.out
         out.parent.mkdir(parents=True, exist_ok=True)

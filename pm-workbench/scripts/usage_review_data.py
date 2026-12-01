@@ -40,7 +40,8 @@ SKIP = ("<task-notification", "<command-", "<local-command", "Caveat:", "[Reques
         "Input:", "Read `.claude/workflows/_protocol.md`", "This session is being continued",
         "Judge this team-facing draft", "Does this new prompt continue one of these earlier sessions", "<ide_",
         "This is an unattended scheduled run", "Run the workbench command", "[WORKBENCH DISPATCH", "Shared-artifact gate",
-        "<available_subagent_types>", "Draft review: before the PM sees", "<timestamp>")
+        "<available_subagent_types>", "Draft review: before the PM sees", "<timestamp>",
+        "GATE STILL FAILING", "Output gate failed", "LINK CHECK FAILED", "CONTEXT GROUNDING FAILED")
 
 
 def price(model: str):

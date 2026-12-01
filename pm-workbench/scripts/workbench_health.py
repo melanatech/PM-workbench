@@ -18,25 +18,115 @@ if not _clusters:  # no routes file: fall back to the old layout
     cmds += sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob('.claude/skills/*/SKILL.md'))
 runs, blocked, failed = collections.Counter(), [], []
 last = {}
+# One name per workflow. The run log holds the same workflow under several spellings: the router form
+# (capture:process-inbox), a bare or slashed name (process-inbox, capture/process-inbox), the scheduler's task
+# (scheduled:inbox-watch) and todo subcommands. Map every spelling to the router form before counting.
+_short = {w: f"{c}:{w}" for c, ws in _clusters.items() for w in ws}
+SCHEDULED = {'inbox-watch': 'capture:process-inbox', 'process-inbox': 'capture:process-inbox',
+             'daily-brief': 'brief:daily-brief', 'todo-sweep': 'todo', 'todo-propose-queue': 'todo',
+             'weekly-update-draft': 'report:weekly-update', 'okr-refresh': 'report:okr-refresh',
+             'jira-reconcile': 'sync:jira-reconcile', 'discovery-delta': 'discover:discovery',
+             'monthly-review': 'report:monthly-review', 'workbench-health': 'report:workbench-health'}
+
+
+def canonical(name):
+    n = (name or '').strip().lstrip('/').replace('/', ':')
+    if not n:
+        return ''
+    head, _, tail = n.partition(':')
+    if head == 'scheduled':
+        return SCHEDULED.get(tail.split()[0], n)
+    if head in ('todo', 'quick-close'):
+        return head
+    if head in _clusters and tail.split(' ')[0] in _clusters[head]:
+        return f"{head}:{tail.split(' ')[0]}"
+    if n in _short:
+        return _short[n]
+    if tail and tail.split(' ')[0] in _short:  # report:strategy-refresh written under another cluster or a label
+        return _short[tail.split(' ')[0]]
+    return n
+
+
 if os.path.exists('logs/run-log.csv'):
     for r in csv.DictReader(open('logs/run-log.csv', encoding='utf-8', errors='replace')):
-        w = (r.get('workflow') or '').strip().lstrip('/')
+        w = canonical(r.get('workflow'))
         if not w: continue
-        runs[w] += 1; last[w] = r.get('timestamp', '')
+        runs[w] += 1; last[w] = max(last.get(w, ''), r.get('timestamp', ''))
         s = (r.get('success') or '').lower()
         if s == 'blocked' or 'BLOCKED' in (r.get('note') or ''): blocked.append(r)
         elif s and s not in ('ok', 'true', 'yes', '1', 'success'): failed.append(r)
+# Runs the log never saw. A chat that runs a workflow in plain language does not start with a /command, so the
+# Stop hook logs nothing. Count it from the transcripts instead: a chat ran a workflow when it read that workflow's
+# file, invoked its skill, or dispatched workflow-runner with its path. One chat counts once per workflow.
+seen_in_chat = collections.Counter(); chat_last = {}
+_proj = os.path.join(os.path.expanduser('~'), '.claude', 'projects', '-' + root.strip(os.sep).replace(os.sep, '-'))
+for path in glob.glob(os.path.join(_proj, '*.jsonl')):
+    hit, when = set(), ''
+    try:
+        for line in open(path, encoding='utf-8', errors='replace'):
+            if '"tool_use"' not in line:
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            for b in ((ev.get('message') or {}).get('content') or []):
+                if not (isinstance(b, dict) and b.get('type') == 'tool_use'):
+                    continue
+                i = b.get('input') or {}
+                text = ' '.join(str(i.get(k, '')) for k in ('file_path', 'skill', 'prompt'))
+                for w, full in _short.items():
+                    if f"workflows/{w}.md" in text or i.get('skill') == w:
+                        hit.add(full); when = max(when, ev.get('timestamp', ''))
+                if i.get('skill') in ('todo', 'quick-close'):
+                    hit.add(i['skill']); when = max(when, ev.get('timestamp', ''))
+    except OSError:
+        continue
+    for w in hit:
+        seen_in_chat[w] += 1; chat_last[w] = max(chat_last.get(w, ''), when)
+
+# Outputs a run left behind, for workflows whose files follow a known name. This catches runs older than the
+# transcripts, which Claude Code deletes after 30 days.
+OUTPUT_GLOBS = {
+    'discover:competitive-scan': ['state/competitive/*.md', 'outputs/monthly/competitive-log.md'],
+    'report:okr-refresh': ['outputs/monthly/*okr-report*.md', 'outputs/*/*okr-refresh*.md'],
+    'report:strategy-refresh': ['outputs/strategy/*strategy*.md', 'outputs/strategy/*/*.md'],
+    'sync:jira-reconcile': ['outputs/*/*jira-reconcile*.md'],
+    'build:launch-package': ['outputs/launches/*/*.md'],
+    'build:experiment-package': ['outputs/experiments/*/experiment-plan.md'],
+    'report:workbench-health': ['outputs/monthly/*workbench-health*.md'],
+    'discover:explore-brief': ['drafts/*-product-brief.md'],
+    'build:prd-package': ['outputs/prds/*/prd.md'],
+    'report:weekly-update': ['outputs/weekly/*weekly-update*.md', 'outputs/weekly/*status*.md'],
+    'report:roadmap-build': ['outputs/roadmap-grooming/*/PLAN*.md'],
+}
+seen_in_outputs = collections.Counter(); out_last = {}
+for w, patterns in OUTPUT_GLOBS.items():
+    files = {p for pat in patterns for p in glob.glob(pat) if '-number-ledger' not in p and '.digest.' not in p}
+    if files:
+        seen_in_outputs[w] = len(files)
+        out_last[w] = datetime.datetime.fromtimestamp(max(os.path.getmtime(p) for p in files)).isoformat(timespec='minutes')
+
 print("# Workbench health —", now.strftime('%Y-%m-%d'))
 print(f"\n## Runs logged: {sum(runs.values())}  (since {min(last.values()) if last else 'n/a'})")
-print("\n| workflow | runs | last run |")
-print("|---|---|---|")
+print("\nThree sources, each counted separately: the run log (a /command, the router's marker, or a scheduled job), "
+      "chats that ran the workflow in plain language (from Claude Code transcripts; they are kept 30 days), and "
+      "output files the workflow writes. A workflow is used if any of the three is above zero.")
+print("A dash under output files means the workflow saves no file of its own (meeting prep answers in chat), so a "
+      "run older than the transcripts cannot be seen. Claude Code transcripts on this machine go back to "
+      + (min((datetime.datetime.fromtimestamp(os.path.getmtime(p)) for p in glob.glob(os.path.join(_proj, '*.jsonl'))),
+             default=now).strftime('%Y-%m-%d')) + ".")
+print("\n| workflow | run log | plain-language chats | output files | last seen |")
+print("|---|---|---|---|---|")
 for c in cmds:
-    print(f"| /{c} | {runs.get(c, 0)} | {last.get(c, '—')[:16] if c in last else 'never'} |")
+    stamps = [x for x in (last.get(c, ''), chat_last.get(c, ''), out_last.get(c, '')) if x]
+    print(f"| /{c} | {runs.get(c, 0)} | {seen_in_chat.get(c, 0)} | {seen_in_outputs.get(c, 0) if c in OUTPUT_GLOBS else '—'} | "
+          f"{max(stamps)[:16] if stamps else 'never'} |")
 extra = [w for w in runs if w not in cmds and not w.endswith(':unspecified')]
 unspecified = [w for w in runs if w.endswith(':unspecified')]
 if unspecified: print("\nCluster runs logged without a workflow name (the router did not write its marker):", ", ".join(unspecified))
 if extra: print("\nLogged names that match no command (renamed? typo?):", ", ".join(extra))
-never = [c for c in cmds if c not in runs]
+never = [c for c in cmds if not (runs.get(c) or seen_in_chat.get(c) or seen_in_outputs.get(c))]
 print(f"\n## Never run ({len(never)}): " + ", ".join('/' + c for c in never))
 print(f"\n## Blocked scheduled runs: {len(blocked)}")
 for r in blocked[-10:]: print(" -", r.get('timestamp', '')[:16], r.get('workflow'), '—', r.get('note', ''))

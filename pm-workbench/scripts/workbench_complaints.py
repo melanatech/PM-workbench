@@ -153,7 +153,9 @@ def claude_chats(root, home):
                         continue
                     if row.get("type") != "user" or row.get("isSidechain") or row.get("isMeta"):
                         continue
-                    if row.get("entrypoint") == "sdk-cli" or row.get("promptSource") == "sdk":
+                    # Headless runs (scheduled jobs, `claude -p`) are not the PM typing. The VS Code panel also
+                    # marks typed turns promptSource=sdk, so only the entrypoint tells the two apart.
+                    if row.get("entrypoint") == "sdk-cli":
                         continue
                     text = claude_text(row.get("message")).strip()
                     if not text or text.startswith(CLAUDE_SKIP):

@@ -118,6 +118,16 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "Bash|Task|Agent|mcp__.*atlassian.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=$(command -v python3 || command -v python); \"$PY\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_runs.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
         "matcher": "Write|Edit",
         "hooks": [
           {
@@ -179,6 +189,16 @@
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PY=$(command -v python3 || command -v python); \"$PY\" \"$CLAUDE_PROJECT_DIR/scripts/register_guard.py\" check",
+            "timeout": 20
+          }
+        ]
+      },
       {
         "matcher": "Write|Edit",
         "hooks": [

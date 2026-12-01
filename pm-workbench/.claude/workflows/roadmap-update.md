@@ -13,6 +13,8 @@ Roadmap changes: $ARGUMENTS
 
 The roadmap lives in more than one place, and a change that lands in only one of them is how versions drift. One input, every surface reconciled:
 
+**Counts (any "N of M done", ticket count or progress number on a roadmap surface).** Before computing one, write the counting rule in the reply in one line, then compute every row with that same rule. The rule lives in `reference/context/roadmap-count-rule.md` in the live workspace; if that file is missing, ask for the rule once and do not infer it. Never count the tickets a page or cell lists: a Links cell that lists only open tickets gives an open-ticket count, not a total. Stop and report, without writing, when N is larger than the Done tickets the search returns, or M is smaller than the tickets the row lists.
+
 1. **Parse per feature.** The input may cover several initiatives at once ("scorecards slips a sprint; export reliability enters Next"). Split into one change set per initiative, each cross-referenced against its `registers/initiatives.csv` row and linked decisions — never blur two features' changes together.
 2. **Propose, per surface, per feature:**
    - Jira: the specific ticket/epic field changes (dates, status, rank)

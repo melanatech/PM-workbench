@@ -19,7 +19,12 @@ try:
     tp = p.get('transcript_path')
     if not tp or not os.path.exists(tp):
         sys.exit(0)
-    cmd, last_user_ts, blocked, first_arg = None, None, False, ''
+    cmd, last_user_ts, blocked, first_arg, runner_workflow = None, None, False, '', None
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'workflows', 'routes.json'), encoding='utf-8') as _rf:
+            _by_name = {w: f"{c}:{w}" for c, ws in json.load(_rf).get('clusters', {}).items() for w in ws}
+    except Exception:
+        _by_name = {}
     with open(tp, encoding='utf-8', errors='replace') as fh:
         for line in fh:
             try: ev = json.loads(line)
@@ -34,7 +39,7 @@ try:
             else:
                 text, skills = (content or ''), []
             if role == 'user' and text.strip() and not text.startswith('<'):
-                cmd = None; blocked = False; first_arg = ''
+                cmd = None; blocked = False; first_arg = ''; runner_workflow = None
                 last_user_ts = ev.get('timestamp')
                 first = text.strip().split()[0] if text.strip() else ''
                 if first.startswith('/'):
@@ -44,7 +49,16 @@ try:
             elif role == 'assistant':
                 for s_ in skills:
                     if s_: cmd = str(s_).lstrip('/')
+                if isinstance(content, list):
+                    for c in content:
+                        if isinstance(c, dict) and c.get('type') == 'tool_use' and c.get('name') in ('Agent', 'Task'):
+                            prompt = str((c.get('input') or {}).get('prompt') or '')
+                            for w, full in _by_name.items():
+                                if f"workflows/{w}.md" in prompt:
+                                    runner_workflow = full
                 if 'BLOCKED:' in text: blocked = True
+    if not cmd and runner_workflow:
+        cmd = runner_workflow  # a plain-language ask that dispatched workflow-runner on a workflow file
     if not cmd:
         sys.exit(0)  # ordinary chat turn — not a workflow run
     # Cluster commands (/build, /report, ...) log as cluster:workflow. The router writes

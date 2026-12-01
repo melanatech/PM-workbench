@@ -81,6 +81,7 @@ TASKS = {
     "jira-reconcile": ["/sync jira-reconcile"],
     "discovery-delta": ["/discover discovery what's new since the last run"],
     "monthly-review": ["/report monthly-review"],
+    "usage-review": ["/report workbench-health"],
 }
 # task name -> kit script and its arguments, run with this python, no model (Plan E schedules)
 SCRIPT_TASKS = {
@@ -495,6 +496,23 @@ def main(argv=None):
                 break
             if worst == 124 or result is None:
                 break
+            if result.returncode and "prompt is too long" in (result.stdout or "").lower() and order[0] == "claude":
+                # A runner's context overflowed (seen on the Haiku daily brief). Retry once on Sonnet with a note to
+                # read digests and line ranges, and log the fallback so the brief shows it.
+                retry = prompt + " (retry: the last run overflowed its context; read digests and line ranges only)"
+                cmd = build_command(binaries["claude"], retry, args.task)
+                cmd += ["--model", "sonnet"]
+                try:
+                    result = subprocess.run(cmd, cwd=ROOT, text=True, timeout=timeout, stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, check=False,
+                                            env={**os.environ, "PM_SCHEDULED_TASK": args.task})
+                    outputs.append(f"$ [claude sonnet retry] {prompt}\n{result.stdout or ''}")
+                    note = "prompt too long on the routed model; retried on sonnet" + (f" | {note}" if note else "")
+                except subprocess.TimeoutExpired:
+                    worst = 124
+                    note = f"{prompt} sonnet retry ran past {args.timeout_minutes:g} minutes and was stopped"
+                    log_blocked(args.task, note)
+                    break
             worst = worst or result.returncode
             if result.returncode:
                 note = failure_note(prompt, result.returncode, result.stdout)

@@ -26,6 +26,7 @@ import csv
 import datetime
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -163,6 +164,26 @@ def log_fire(payload, event, delivered):
         pass
 
 
+REVIEW_DUE_DAYS = 9
+
+
+def review_overdue():
+    """One clause when the weekly usage review is late, so a stopped schedule shows up in every new chat."""
+    folder = p("outputs", "usage")
+    try:
+        names = sorted(n for n in os.listdir(folder) if re.match(r"\d{4}-\d{2}-\d{2}-(review|story)\.md$", n)
+                       or re.match(r"\d{4}-\d{2}-\d{2}-story\.md$", n))
+    except OSError:
+        names = []
+    if not names:
+        return "No usage review on file yet: run /report workbench-health."
+    last = datetime.datetime.strptime(names[-1][:10], "%Y-%m-%d")
+    age = (now() - last).days
+    if age > REVIEW_DUE_DAYS:
+        return f"The usage review is {age} days old (last {names[-1][:10]}); the weekly run has not happened."
+    return ""
+
+
 def notice_line(state):
     last = state.get("last_shown")
     try:
@@ -175,9 +196,11 @@ def notice_line(state):
     else:
         label = f"Scheduled jobs since your last chat ({since.strftime('%b %d %H:%M')})"
     summary = summarize(since)
+    late = review_overdue()
+    tail = f" {late}" if late else ""
     if summary == "no scheduled runs since last chat":
-        return "Scheduled jobs: no scheduled runs since last chat."
-    return f"{label}: {summary}."
+        return "Scheduled jobs: no scheduled runs since last chat." + tail
+    return f"{label}: {summary}." + tail
 
 
 def instruction(line):

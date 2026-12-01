@@ -7,7 +7,8 @@ Stdlib only. One spike lives in one folder (outputs/spikes/<slug>/):
                       where its shape came from (`documented` with a ref, or `assumed`)
     scenarios.json    the product flow, plus the failure states a sprint would have to handle
     evidence/         what actually ran (verify.json, probe-*.json); each file carries the
-                      contract hash, so evidence for an older contract never counts
+                      contract hash (verify also the scenarios hash), so evidence for an
+                      older version never counts
 
 Commands:
     init     --spike-dir DIR --api NAME        scaffold contract.json and scenarios.json
@@ -20,11 +21,13 @@ Evidence levels, per endpoint:
     0 assumed            the shape is a guess
     1 documented         the shape came from code or docs; nothing has run
     2 stub-verified      the flow passes against a stub built from a documented contract
-    3 sandbox-confirmed  a real call returned the contract's status and shape
+    3 sandbox-confirmed  a real sandbox call matched the contract, on an endpoint already at 2
 
 A stub proves the product flow works against the contract's shape. It cannot prove the API
 behaves that way, so a stub built from an assumed contract stays at level 0 (that would be
-circular), and the verdict never says "feasible" below level 3 on every critical endpoint.
+circular), a documented endpoint whose response shape is itself undocumented stays at 1, and
+the verdict never says anything stronger than level 2 without a real, non-local sandbox call.
+Level 3 is reached only through level 2, and only if the newest call to that endpoint matched.
 """
 from __future__ import annotations
 
@@ -46,18 +49,19 @@ LEVEL_NAMES = {0: "assumed", 1: "documented", 2: "stub-verified", 3: "sandbox-co
 
 VERDICT_WORDS = {
     0: "Not established. The contract is still assumed, so nothing here says the integration exists in this shape.",
-    1: "Documented, not exercised. The contract comes from code or docs, but nothing has run against it.",
+    1: "Documented, not exercised. The contract comes from code or docs, but nothing has run against it, or the response shape is not documented well enough for a stub run to mean anything.",
     2: ("Consistent with the contract, from a stub only. The product flow works against the contract's "
         "shape. The real API has not been called, so this does not show the API behaves that way."),
-    3: ("Confirmed in the sandbox for every critical endpoint: status and shape matched. This is not a "
-        "load, quota, auth-at-scale, or production claim, and the engineering lead still owns the "
-        "feasibility call."),
+    3: ("Confirmed in the sandbox for every critical endpoint: status and shape matched on the newest "
+        "call. This is not a load, quota, auth-at-scale, or production claim, and the engineering "
+        "lead still owns the feasibility call."),
 }
 
 CONTRACT_TEMPLATE = {
     "api": "",
     "base_url_sandbox": "",
     "auth": {"kind": "bearer", "env_var": "SPIKE_API_TOKEN", "header": "", "source": {"kind": "assumed", "ref": ""}},
+    "required_headers": [],
     "endpoints": [
         {
             "id": "get-thing",
@@ -100,6 +104,20 @@ SCENARIOS_TEMPLATE = {
     ]
 }
 
+INIT_GUIDE = """
+Fill in contract.json:
+  auth.kind            bearer | header | none  (header: also set auth.header; env_var names the variable holding the token)
+  required_headers     other headers every call needs, e.g. [{"name": "x-store-id", "env_var": "SPIKE_STORE_ID"}]
+  endpoints[].source   {"kind": "documented", "ref": "<path, URL, or repo@commit:file>"} or leave it assumed
+  endpoints[].critical false for nice-to-haves, so they do not hold the verdict down
+  response.schema      the fields the flow needs; an object with no properties, or an array with no items,
+                       is too weak for a stub run to mean anything (the endpoint stays at level 1)
+  response.source      optional; set it to assumed when the request is documented but the response rows are not
+  response.example     invented values only, never real customer or merchant data
+Fill in scenarios.json: the product flow, each field it needs (expect_fields), and the failure states
+(inject: 401/403/404/429/500...), then run `verify`.
+"""
+
 
 # ---------------------------------------------------------------- schema check (JSON-schema-lite)
 
@@ -114,8 +132,12 @@ _TYPES = {
 }
 
 
-def validate(schema, value, path="$"):
-    """Return a list of problems. Understands type, required, properties, items, enum."""
+def validate(schema, value, path="$", redact=False):
+    """Return a list of problems. Understands type, required, properties, items, enum.
+
+    With redact=True a problem never contains a value from `value`, only type names and
+    schema-declared names, so the result is safe to write to disk.
+    """
     if not schema:
         return []
     problems = []
@@ -125,17 +147,17 @@ def validate(schema, value, path="$"):
         if not any(_TYPES.get(t, lambda v: False)(value) for t in wants):
             return ["%s: expected %s, got %s" % (path, "/".join(wants), type_name(value))]
     if "enum" in schema and value not in schema["enum"]:
-        problems.append("%s: %r not in enum" % (path, value))
+        problems.append("%s: value not in enum" % path if redact else "%s: %r not in enum" % (path, value))
     if isinstance(value, dict):
         for key in schema.get("required", []):
             if key not in value:
                 problems.append("%s: missing required field '%s'" % (path, key))
         for key, sub in (schema.get("properties") or {}).items():
             if key in value:
-                problems.extend(validate(sub, value[key], "%s.%s" % (path, key)))
+                problems.extend(validate(sub, value[key], "%s.%s" % (path, key), redact))
     if isinstance(value, list) and schema.get("items"):
         for i, item in enumerate(value[:20]):
-            problems.extend(validate(schema["items"], item, "%s[%d]" % (path, i)))
+            problems.extend(validate(schema["items"], item, "%s[%d]" % (path, i), redact))
     return problems
 
 
@@ -157,15 +179,39 @@ def type_name(value):
     return type(value).__name__
 
 
-def shape_of(value, depth=0):
-    """A value-free picture of a response: key names and types only, so no real data is stored."""
+def shape_of(value, schema=None, depth=0):
+    """A value-free picture of a response: types only. Dict keys are written only when the
+    schema declares them; any other key collapses into a count, because a key can itself be
+    data (a map keyed by email or id)."""
     if isinstance(value, dict):
         if depth >= 4:
             return "object"
-        return {k: shape_of(v, depth + 1) for k, v in sorted(value.items())}
+        props = (schema or {}).get("properties") or {}
+        out, extra = {}, 0
+        for key in sorted(value):
+            if key in props:
+                out[key] = shape_of(value[key], props[key], depth + 1)
+            else:
+                extra += 1
+        if extra:
+            out["<undeclared keys>"] = extra
+        return out
     if isinstance(value, list):
-        return [shape_of(value[0], depth + 1)] if value else []
+        item_schema = (schema or {}).get("items")
+        return [shape_of(value[0], item_schema, depth + 1)] if value else []
     return type_name(value)
+
+
+def weak_schema(schema):
+    """True when the schema says too little for a shape check to mean anything."""
+    if not schema:
+        return True
+    kind = schema.get("type")
+    if kind == "object" or "properties" in schema:
+        return not schema.get("properties")
+    if kind == "array":
+        return not schema.get("items")
+    return kind is None
 
 
 # ---------------------------------------------------------------- files
@@ -181,8 +227,17 @@ def load_contract(spike):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _sha(path):
+    path = Path(path)
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else ""
+
+
 def contract_sha(spike):
-    return hashlib.sha256(contract_path(spike).read_bytes()).hexdigest()[:16]
+    return _sha(contract_path(spike))
+
+
+def scenarios_sha(spike):
+    return _sha(Path(spike) / "scenarios.json")
 
 
 def endpoint_by_id(contract, endpoint_id):
@@ -199,12 +254,20 @@ def source_kind(item):
     return "assumed"
 
 
+def response_documented(ep):
+    resp = ep.get("response") or {}
+    return source_kind(resp) == "documented" if "source" in resp else True
+
+
 def self_check(contract):
     """Problems in the contract itself, before anything runs."""
     problems = []
     seen = set()
     if not contract.get("endpoints"):
         problems.append("contract has no endpoints")
+    for rh in contract.get("required_headers", []):
+        if not rh.get("name") or not rh.get("env_var"):
+            problems.append("required_headers entries need a name and an env_var")
     for ep in contract.get("endpoints", []):
         eid = ep.get("id") or "(no id)"
         if eid in seen:
@@ -222,6 +285,53 @@ def self_check(contract):
     return problems
 
 
+def fill_path(template, params):
+    """Substitute path parameters; refuse to send a request with a placeholder left in it."""
+    path = template
+    for key, val in (params or {}).items():
+        path = path.replace("{%s}" % key, urllib.parse.quote(str(val), safe=""))
+    left = re.findall(r"\{[^}/]+\}", path)
+    if left:
+        raise ValueError("path parameter not provided: %s" % ", ".join(left))
+    return path
+
+
+def auth_headers(contract, token):
+    auth = contract.get("auth") or {}
+    if not token or auth.get("kind", "none") == "none":
+        return {}
+    if auth.get("kind") == "header":
+        return {auth.get("header") or "X-Api-Key": token}
+    return {"Authorization": "Bearer " + token}
+
+
+# ---------------------------------------------------------------- network guards
+
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def _http_allowed(host):
+    """Plain http is allowed only for loopback (the stub, and tests)."""
+    return host in LOOPBACK
+
+
+def _counts_as_sandbox(host):
+    """A call counts as sandbox evidence only when it did not stay on this machine."""
+    return host not in LOOPBACK
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the guards check one host, and a redirect would carry the
+    credential to another one. The 3xx is returned as the observed status."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+MAX_BODY = 1_000_000
+
+
 # ---------------------------------------------------------------- the stub
 
 def _compile_path(template):
@@ -232,7 +342,10 @@ def _compile_path(template):
 
 def make_handler(contract):
     routes = [(ep["method"].upper(), _compile_path(ep["path"]), ep) for ep in contract.get("endpoints", [])]
+    # literal paths before templated ones, so /things/search is not swallowed by /things/{id}
+    routes.sort(key=lambda r: (r[2]["path"].count("{"), -len(r[2]["path"])))
     auth = contract.get("auth") or {}
+    required = [rh["name"] for rh in contract.get("required_headers", []) if rh.get("name")]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # keep test and CLI output quiet
@@ -263,6 +376,9 @@ def make_handler(contract):
                 return self._send(401, {"error": "stub_missing_bearer_token"})
             if kind == "header" and not self.headers.get(auth.get("header") or "X-Api-Key"):
                 return self._send(401, {"error": "stub_missing_auth_header"})
+            for name in required:
+                if not self.headers.get(name):
+                    return self._send(401, {"error": "stub_missing_header", "header": name})
             inject = self.headers.get("X-Stub-Inject")
             if inject:
                 try:
@@ -299,26 +415,23 @@ def start_stub(contract, port=0):
 
 # ---------------------------------------------------------------- verify
 
-def _call(base, ep, step, token):
-    path = ep["path"]
-    for key, val in (step.get("path_params") or {}).items():
-        path = path.replace("{%s}" % key, urllib.parse.quote(str(val), safe=""))
+def _call(base, contract, ep, step):
+    path = fill_path(ep["path"], step.get("path_params"))
     data = None
-    headers = dict(step.get("headers") or {})
+    headers = {rh["name"]: "stub-value" for rh in contract.get("required_headers", []) if rh.get("name")}
+    headers.update(auth_headers(contract, "stub-token"))
+    headers.update(step.get("headers") or {})
     if step.get("body") is not None:
         data = json.dumps(step["body"]).encode("utf-8")
         headers.setdefault("Content-Type", "application/json")
-    if token:
-        headers.setdefault("Authorization", "Bearer " + token)
     if step.get("inject"):
         headers["X-Stub-Inject"] = str(step["inject"])
     req = urllib.request.Request(base + path, data=data, method=ep["method"].upper(), headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            body = resp.read().decode("utf-8")
-            return resp.status, body
+        with _OPENER.open(req, timeout=15) as resp:
+            return resp.status, resp.read(MAX_BODY).decode("utf-8")
     except urllib.error.HTTPError as err:
-        return err.code, err.read().decode("utf-8")
+        return err.code, err.read(MAX_BODY).decode("utf-8")
 
 
 def run_verify(spike):
@@ -342,7 +455,13 @@ def run_verify(spike):
                     results.append({"scenario": sc.get("name"), "step": i, "endpoint": eid, "ok": False,
                                     "detail": str(exc)})
                     continue
-                status, raw = _call(base, ep, step, "stub-token")
+                try:
+                    status, raw = _call(base, contract, ep, step)
+                except ValueError as exc:
+                    failed.add(eid)
+                    results.append({"scenario": sc.get("name"), "step": i, "endpoint": eid, "ok": False,
+                                    "detail": str(exc)})
+                    continue
                 detail, ok = [], True
                 expect = step.get("expect_status", (ep.get("response") or {}).get("status", 200))
                 if status != expect:
@@ -363,8 +482,7 @@ def run_verify(spike):
                         ok = False
                         detail.append(p)
                     if ok:
-                        success_ok.setdefault(eid, 0)
-                        success_ok[eid] += 1
+                        success_ok[eid] = success_ok.get(eid, 0) + 1
                 if not ok:
                     failed.add(eid)
                 results.append({"scenario": sc.get("name"), "step": i, "endpoint": eid, "ok": ok,
@@ -378,6 +496,7 @@ def run_verify(spike):
         "kind": "verify",
         "date": date.today().isoformat(),
         "contract_sha": contract_sha(spike),
+        "scenarios_sha": scenarios_sha(spike),
         "contract_problems": problems,
         "results": results,
         "endpoints_passed": [] if problems else passed,
@@ -392,22 +511,29 @@ def run_verify(spike):
 
 # ---------------------------------------------------------------- probe (one approved sandbox call)
 
-PROD_HOST = re.compile(r"(^|[.-])(prod|production|live)([.-]|$)", re.I)
+PROD_HOST = re.compile(r"(^|[.-])(prod|prd|production|live)\d*([.-]|$)|^prod", re.I)
 
 
-def run_probe(spike, endpoint_id, base_url, token_env, path_params, body, allow_write, not_production):
+def run_probe(spike, endpoint_id, base_url, token_env, path_params, body, allow_write, not_production,
+              sandbox_host=""):
     contract = load_contract(spike)
     ep = endpoint_by_id(contract, endpoint_id)
     base_url = (base_url or contract.get("base_url_sandbox") or "").rstrip("/")
     if not base_url:
         raise SystemExit("no sandbox base URL: set base_url_sandbox in contract.json or pass --base-url")
     parsed = urllib.parse.urlparse(base_url)
-    local = parsed.hostname in ("localhost", "127.0.0.1")
-    if parsed.scheme != "https" and not local:
-        raise SystemExit("refusing %s: probes use https (http only for localhost)" % base_url)
-    if PROD_HOST.search(parsed.hostname or "") and not not_production:
-        raise SystemExit("refusing %s: the host looks like production. This workflow never calls "
-                         "production. If it is a sandbox, pass --not-production after checking." % parsed.hostname)
+    host = parsed.hostname or ""
+    if not _http_allowed(host):
+        if parsed.scheme != "https":
+            raise SystemExit("refusing %s: probes use https (http only for localhost)" % base_url)
+        if PROD_HOST.search(host) and not not_production:
+            raise SystemExit("refusing %s: the host looks like production. This workflow never calls "
+                             "production. If it is a sandbox, pass --not-production after checking." % host)
+        declared = urllib.parse.urlparse(contract.get("base_url_sandbox") or "").hostname
+        if host != declared and host != sandbox_host:
+            raise SystemExit("refusing %s: this host is not confirmed as a sandbox. Put it in "
+                             "base_url_sandbox in contract.json, or pass --sandbox-host %s after checking it."
+                             % (host, host))
     method = ep["method"].upper()
     if method not in ("GET", "HEAD") and not allow_write:
         raise SystemExit("%s is not read-only: pass --allow-write only after the PM approved this exact call" % method)
@@ -417,58 +543,63 @@ def run_probe(spike, endpoint_id, base_url, token_env, path_params, body, allow_
     if auth.get("kind", "none") != "none" and not token:
         raise SystemExit("credential not found: set the %s environment variable (it is never written to a file)"
                          % (env_name or "<unset>"))
-    step = {"path_params": path_params, "body": body}
-    path = ep["path"]
-    for key, val in path_params.items():
-        path = path.replace("{%s}" % key, urllib.parse.quote(str(val), safe=""))
     headers = {"Accept": "application/json"}
+    for rh in contract.get("required_headers", []):
+        value = os.environ.get(rh.get("env_var") or "", "")
+        if not value:
+            raise SystemExit("required header '%s' not found: set the %s environment variable"
+                             % (rh.get("name"), rh.get("env_var")))
+        headers[rh["name"]] = value
+    headers.update(auth_headers(contract, token))
+    try:
+        path = fill_path(ep["path"], path_params)
+    except ValueError as exc:
+        raise SystemExit("refusing to call: %s (pass --path-param key=value)" % exc)
     data = None
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    if token:
-        if auth.get("kind") == "header":
-            headers[auth.get("header") or "X-Api-Key"] = token
-        else:
-            headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(base_url + path, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            status, raw, header_names = resp.status, resp.read().decode("utf-8", "replace"), sorted(resp.headers.keys())
+        with _OPENER.open(req, timeout=15) as resp:
+            status, raw, header_names = resp.status, resp.read(MAX_BODY).decode("utf-8", "replace"), sorted(resp.headers.keys())
     except urllib.error.HTTPError as err:
-        status, raw, header_names = err.code, err.read().decode("utf-8", "replace"), sorted(err.headers.keys())
+        status, raw, header_names = err.code, err.read(MAX_BODY).decode("utf-8", "replace"), sorted(err.headers.keys())
     try:
         parsed_body = json.loads(raw) if raw else None
         json_ok = True
     except ValueError:
         parsed_body, json_ok = None, False
     expected = (ep.get("response") or {}).get("status", 200)
-    problems = validate((ep.get("response") or {}).get("schema"), parsed_body) if json_ok else ["response was not JSON"]
+    schema = (ep.get("response") or {}).get("schema")
+    problems = validate(schema, parsed_body, redact=True) if json_ok else ["response was not JSON"]
+    out = Path(spike) / "evidence"
+    out.mkdir(parents=True, exist_ok=True)
+    seq = len(list(out.glob("probe-*.json"))) + 1
     evidence = {
         "kind": "probe",
+        "seq": seq,
         "date": date.today().isoformat(),
         "contract_sha": contract_sha(spike),
         "endpoint": endpoint_id,
         "method": method,
-        "host": parsed.hostname,
+        "host": host,
+        "local": not _counts_as_sandbox(host),
         "expected_status": expected,
         "observed_status": status,
         "response_header_names": header_names,
-        "response_shape": shape_of(parsed_body) if json_ok else "not-json",
+        "response_shape": shape_of(parsed_body, schema) if json_ok else "not-json",
         "shape_problems": problems,
         "ok": status == expected and not problems,
     }
-    out = Path(spike) / "evidence"
-    out.mkdir(parents=True, exist_ok=True)
-    n = len(list(out.glob("probe-%s-*.json" % endpoint_id))) + 1
-    (out / ("probe-%s-%d.json" % (endpoint_id, n))).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+    (out / ("probe-%s-%d.json" % (endpoint_id, seq))).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     return evidence
 
 
 # ---------------------------------------------------------------- verdict
 
 def load_evidence(spike):
-    sha = contract_sha(spike)
+    c_sha, s_sha = contract_sha(spike), scenarios_sha(spike)
     verify, probes, stale = None, [], []
     folder = Path(spike) / "evidence"
     if folder.is_dir():
@@ -479,38 +610,52 @@ def load_evidence(spike):
                 ev = json.loads(path.read_text(encoding="utf-8"))
             except ValueError:
                 continue
-            if ev.get("contract_sha") != sha:
+            if ev.get("contract_sha") != c_sha or (ev.get("kind") == "verify" and ev.get("scenarios_sha") != s_sha):
                 stale.append(path.name)
                 continue
             if ev.get("kind") == "verify":
                 verify = ev
             elif ev.get("kind") == "probe":
                 probes.append(ev)
+    probes.sort(key=lambda p: p.get("seq", 0))
     return verify, probes, stale
 
 
 def compute_levels(spike):
     contract = load_contract(spike)
     verify, probes, stale = load_evidence(spike)
-    confirmed = {p["endpoint"] for p in probes if p.get("ok")}
     passed = set((verify or {}).get("endpoints_passed", []))
+    newest = {}
+    for p in probes:  # sorted by seq, so the last one wins: the newest call decides
+        newest[p["endpoint"]] = p
     rows = []
     for ep in contract.get("endpoints", []):
         level = 1 if source_kind(ep) == "documented" else 0
         notes = []
+        shape_ok = response_documented(ep) and not weak_schema((ep.get("response") or {}).get("schema"))
         if ep["id"] in passed:
-            if level >= 1:
-                level = 2
-            else:
+            if level == 0:
                 notes.append("stub passed, but the contract shape is assumed, so that proves nothing")
+            elif not shape_ok:
+                notes.append("stub passed, but the response shape is not documented, so the stub serves an "
+                             "invented example; held at documented")
+            else:
+                level = 2
         elif verify and ep["id"] in verify.get("endpoints_not_covered", []):
             notes.append("no scenario covers it")
         elif verify and ep["id"] in verify.get("endpoints_failed", []):
             notes.append("stub run failed")
-        if ep["id"] in confirmed:
-            level = 3
-        elif any(p["endpoint"] == ep["id"] and not p.get("ok") for p in probes):
-            notes.append("a sandbox call did not match the contract")
+        probe = newest.get(ep["id"])
+        if probe:
+            if probe.get("local"):
+                notes.append("the newest call hit this machine, which does not count as a sandbox")
+            elif not probe.get("ok"):
+                notes.append("the newest sandbox call did not match the contract")
+            elif level == 2:
+                level = 3
+            else:
+                notes.append("the sandbox call matched, but the endpoint is not stub-verified on a documented "
+                             "contract first, so it does not raise the level")
         rows.append({"id": ep["id"], "method": ep.get("method", ""), "path": ep.get("path", ""),
                      "critical": bool(ep.get("critical", True)), "needed_for": ep.get("needed_for", ""),
                      "level": level, "level_name": LEVEL_NAMES[level], "notes": notes})
@@ -524,17 +669,21 @@ def build_verdict(spike):
     floor = min((r["level"] for r in critical), default=0)
     if problems:
         floor = 0
-    probe_statuses = sorted({(p["endpoint"], p["observed_status"]) for p in probes})
+    real = [p for p in probes if not p.get("local")]
     unverified = []
     if source_kind({"source": (contract.get("auth") or {}).get("source")}) != "documented":
         unverified.append("authentication is assumed, not documented")
-    for r in rows:
-        if r["level"] < 3:
-            unverified.append("%s %s: %s" % (r["method"], r["path"], r["level_name"]))
+    below = [r for r in rows if r["level"] < 3]
+    if below and not real:
+        unverified.append("Nothing has been called in a real sandbox: every behavior above is read from the contract.")
+    elif below:
+        for r in below:
+            if not any(p["endpoint"] == r["id"] for p in real):
+                unverified.append("%s %s: no sandbox call yet" % (r["method"], r["path"]))
     if verify:
         for e in contract.get("endpoints", []):
             for err in e.get("errors", []):
-                seen = any(p["endpoint"] == e["id"] and p["observed_status"] == err.get("status") for p in probes)
+                seen = any(p["endpoint"] == e["id"] and p["observed_status"] == err.get("status") for p in real)
                 if not seen:
                     unverified.append("%s: %s response seen only on the stub" % (e["id"], err.get("status")))
     verdict = {
@@ -548,7 +697,7 @@ def build_verdict(spike):
         "contract_problems": problems,
         "stale_evidence": stale,
         "unverified": unverified,
-        "sandbox_statuses_seen": ["%s:%s" % s for s in probe_statuses],
+        "sandbox_statuses_seen": sorted("%s:%s" % (p["endpoint"], p["observed_status"]) for p in real),
     }
     out = Path(spike) / "evidence"
     out.mkdir(parents=True, exist_ok=True)
@@ -565,7 +714,7 @@ def render_verdict(v):
     if v["contract_problems"]:
         lines += ["", "Contract problems (fix before trusting any level):"] + ["- " + p for p in v["contract_problems"]]
     if v["stale_evidence"]:
-        lines += ["", "Ignored, because the contract changed after it ran: " + ", ".join(v["stale_evidence"])]
+        lines += ["", "Ignored, because the contract or scenarios changed after it ran: " + ", ".join(v["stale_evidence"])]
     if v["unverified"]:
         lines += ["", "Not proven:"] + ["- " + u for u in v["unverified"]]
     return "\n".join(lines) + "\n"
@@ -593,6 +742,7 @@ def main(argv=None):
     p.add_argument("--body-file", default="")
     p.add_argument("--allow-write", action="store_true")
     p.add_argument("--not-production", action="store_true")
+    p.add_argument("--sandbox-host", default="", help="confirm this exact host is a sandbox (or set base_url_sandbox)")
     p = sub.add_parser("verdict")
     p.add_argument("--spike-dir", required=True)
     p.add_argument("--json", action="store_true")
@@ -608,6 +758,7 @@ def main(argv=None):
         contract_path(spike).write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
         (spike / "scenarios.json").write_text(json.dumps(SCENARIOS_TEMPLATE, indent=2) + "\n", encoding="utf-8")
         print("created %s and scenarios.json" % contract_path(spike))
+        print(INIT_GUIDE.rstrip())
         return 0
     if args.cmd == "serve":
         contract = load_contract(args.spike_dir)
@@ -635,10 +786,11 @@ def main(argv=None):
             params[key] = val
         body = json.loads(Path(args.body_file).read_text(encoding="utf-8")) if args.body_file else None
         ev = run_probe(args.spike_dir, args.endpoint, args.base_url, args.token_env, params, body,
-                       args.allow_write, args.not_production)
-        print("probe %s: expected %s, observed %s, shape problems: %d -> %s" % (
+                       args.allow_write, args.not_production, args.sandbox_host)
+        print("probe %s: expected %s, observed %s, shape problems: %d -> %s%s" % (
             ev["endpoint"], ev["expected_status"], ev["observed_status"], len(ev["shape_problems"]),
-            "MATCH" if ev["ok"] else "NO MATCH"))
+            "MATCH" if ev["ok"] else "NO MATCH",
+            " (local host: does not count as a sandbox)" if ev["local"] else ""))
         return 0 if ev["ok"] else 1
     if args.cmd == "verdict":
         v = build_verdict(args.spike_dir)

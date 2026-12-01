@@ -161,7 +161,7 @@
       },
       "workbench-health": {
         "path": ".claude/workflows/workbench-health.md",
-        "model": "haiku"
+        "model": "sonnet"
       },
       "monthly-review": {
         "path": ".claude/workflows/monthly-review.md",

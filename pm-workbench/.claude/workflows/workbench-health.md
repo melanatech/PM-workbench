@@ -1,33 +1,39 @@
 ---
-description: "How the workbench itself is doing: which workflows you use, which fail or never run, blocked scheduled runs, register growth, unfilled setup"
-model: haiku
+description: "How I am using the workbench and what it means for my productivity: what I worked on, how I work, what is working, where things go wrong and why, what the kit fixed and did not, cost, and what to change next. Counts are an appendix."
+model: sonnet
 ---
 
-Execution mode: **fast** (fast=0 reviewers, standard=1–2, deep=full panel — see CLAUDE.md). Override inline if I say so.
+Execution mode: **standard**. One Sonnet pass writes the review; one `draft-reviewer` pass checks it. No more passes.
 
-The system needs its own product management. Run `python3 scripts/workbench_health.py` and use ONLY its numbers — never estimate usage, counts, or dates yourself (the script counts; you interpret).
+This is a usage review, not a counter. It answers: **how I am using the workbench, what that means for my productivity, and what to change next.** The shape follows Claude Code's `/insights` report, which the PM found useful, with three additions `/insights` cannot make: Cursor chats, the workbench's own run log and registers, and a check of each friction against what the kit already fixed.
 
-Also run `python3 scripts/context_health.py --root <live>` and paste its table. That is the context-health report (missing, template-empty, stale, ok). Do not summarize a file you did not get a row for.
+## Steps
 
-Also run `python3 scripts/session_usage.py --root <live> --summary` and report its **by-surface** and **by-model** lines next to those numbers. Do not add the tokens up yourself.
+1. Build the data pack: `python3 scripts/usage_review_data.py --root <live> --since <date of the previous review, or 30 days ago> --out state/usage-review/<date>-pack.md`. It counts and lists: chats you worked in and their cost, scheduled runs, Cursor chats, the per-session judgments `/insights` wrote (`~/.claude/usage-data/facets/`), your correcting messages, BLOCKED and failed runs, kit changes, and the previous review. Use only its numbers. Count nothing yourself.
+2. Sessions the pack marks "not judged" that are among the five most expensive: read their transcripts (`~/.claude/projects/<workspace>/<id>.jsonl`) and judge them the same way the facets do (goal, outcome, friction by type, friction detail). Dispatch that reading to a Sonnet subagent with a compact transcript; do not guess.
+3. Read the previous review in full, and every post-mortem written since.
+4. Read the kit's current guards for each friction you are about to name (hooks in `.claude/hooks/`, the workflow it happened in, `_protocol.md`). For each friction, state: fixed (name the guard and the date), partly fixed (what still gets through), or not fixed.
+5. Write `outputs/usage/<date>-review.md` with these sections, in order:
+   - **At a glance**: four short paragraphs: what's working, what's hindering you (the assistant's side and the setup's side), quick wins, and one bigger change worth planning.
+   - **What you worked on**: 4-6 areas, each with its sessions, what got delivered, and the friction it hit.
+   - **How you use the workbench**: the working pattern in plain words (operator vs. editor, delegation, model use, where time goes), grounded in the pack's counts.
+   - **What's working**: 2-4 things, each with a concrete example.
+   - **Where things go wrong**: 3-5 themes. Each has two real examples from transcripts or facets, the cost or time it took when the pack shows it, and its kit status from step 4.
+   - **What changed since the last review**: what the last review said to fix, what was built, and whether the friction moved. Association, not causation.
+   - **Cost**: spend by model and by job, the most expensive sessions and why, against the previous review. Never divide spend by files, rows or decisions.
+   - **Suggestions**: ranked. For each: the change, why (the friction it removes, with evidence), the smallest version, and whether it is a rule, a hook, a workflow change or a habit. Separate what the kit should change from what the PM could do differently.
+   - **What we cannot claim**: the gaps in the data (unjudged sessions, transcripts deleted after 30 days, list-price estimates).
+   - **Appendix: counts**: the output of `python3 scripts/workbench_health.py`.
+6. Write a post-mortem for each job that failed in the window (Postmortem, below). One file per job.
+7. Dispatch `draft-reviewer` once on the review. Fix what holds. Then tell the PM in at most 150 words: the three findings that matter most and the link.
 
-Surfaces, from the transcript `entrypoint` (see `scripts/transcripts.py`):
+Write for the PM. Plain words, no workbench ids or register names in the review's prose. Every claim cites a session id, a file, or a pack line.
 
-- `terminal` — interactive CLI (`entrypoint` `cli`)
-- `headless` — `claude -p` and the CLI SDK (`entrypoint` `sdk-cli`)
-- `panel` — VS Code / Cursor extension (`entrypoint` `claude-vscode`)
+## When it runs
 
-An entrypoint that is not one of those three is left as the raw value. If the summary has no `surface` column yet, say so and point at `python3 scripts/session_usage.py --root <live> --backfill-surface` instead of guessing.
+Weekly, Fridays (`install_schedules.sh --with-measurement` installs `usage-review`). The session notice says when the last review is more than 9 days old, so a stopped schedule cannot go unnoticed again.
 
-Then, in under 200 words, tell me:
-1. **What I actually use** — the 3–5 workflows with the most runs, and whether the daily loop (`/quick-close`, `/capture meeting-closeout`, `/report weekly-update`, `/sync jira-reconcile`) is being used at all. The run log misses runs started in plain language, so also use the named-workflow lines from `python3 scripts/usage_story.py data --root <live>` and say which source each count came from.
-2. **What's broken or stuck** — failed runs, `BLOCKED:` scheduled runs (each is a decision I owe), inbox files older than 3 days, stub scripts a used workflow depends on.
-3. **What's dead weight** — commands never run. If a command has never run after 4+ weeks of logged use, propose setting it to `"name-only"` or `"off"` in `skillOverrides` (see `settings.core.json`) — propose, don't change.
-4. **One tuning suggestion** grounded in the log, and the BACKLOG item it maps to (or a new BACKLOG line to add).
-
-Save the script's raw output to `outputs/monthly/[date]-workbench-health.md` and show me the file. Do not edit `settings.json`, `CLAUDE.md`, or any command from here.
-
-## Monthly usage story
+## Usage story (the long monthly version)
 
 Once a month, or when I ask "what's my usage story", write `outputs/usage/[date]-story.md`. It answers: **what changed in how I work, what it produced, and what to do next.** It is not a cost report.
 

@@ -62,10 +62,17 @@ class ValidateTests(unittest.TestCase):
     def test_bool_is_not_a_number(self):
         self.assertTrue(sp.validate({"type": "number"}, True))
 
-    def test_shape_of_keeps_no_values(self):
-        shape = sp.shape_of({"email": "someone@real.example", "items": [{"n": 3}]})
+    def test_shape_of_keeps_no_values_and_only_schema_declared_keys(self):
+        schema = {"type": "object", "properties": {"email": {"type": "string"},
+                  "items": {"type": "array", "items": {"type": "object", "properties": {"n": {"type": "integer"}}}}}}
+        shape = sp.shape_of({"email": "someone@real.example", "items": [{"n": 3}]}, schema)
         self.assertEqual(shape, {"email": "string", "items": [{"n": "integer"}]})
         self.assertNotIn("real.example", json.dumps(shape))
+
+    def test_shape_of_collapses_keys_the_schema_does_not_declare(self):
+        shape = sp.shape_of({"jane@example.com": 1, "bob@example.com": 2}, {"type": "object", "properties": {}})
+        self.assertEqual(shape, {"<undeclared keys>": 2})
+        self.assertNotIn("example.com", json.dumps(shape))
 
 
 class StubTests(SpikeCase):
@@ -102,7 +109,61 @@ class StubTests(SpikeCase):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
 
+class StubRoutingTests(SpikeCase):
+    def test_literal_path_wins_over_a_template_declared_first(self):
+        c = make_contract()
+        c["endpoints"].insert(0, {"id": "by-id", "method": "GET", "path": "/things/{id}", "critical": False,
+                                  "source": {"kind": "assumed", "ref": ""},
+                                  "response": {"status": 200, "example": {"which": "by-id"}}})
+        c["endpoints"].insert(1, {"id": "search", "method": "GET", "path": "/things/search", "critical": False,
+                                  "source": {"kind": "assumed", "ref": ""},
+                                  "response": {"status": 200, "example": {"which": "search"}}})
+        server = sp.start_stub(c)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        req = urllib.request.Request("http://127.0.0.1:%d/things/search" % server.server_address[1],
+                                     headers={"Authorization": "Bearer t"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(json.loads(r.read()), {"which": "search"})
+
+    def test_required_headers_are_enforced_by_the_stub(self):
+        c = make_contract()
+        c["required_headers"] = [{"name": "x-store-id", "env_var": "SPIKE_TEST_STORE"}]
+        server = sp.start_stub(c)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        base = "http://127.0.0.1:%d/orders/1" % server.server_address[1]
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(urllib.request.Request(base, headers={"Authorization": "Bearer t"}), timeout=5)
+        self.assertEqual(cm.exception.code, 401)
+        ok = urllib.request.urlopen(urllib.request.Request(
+            base, headers={"Authorization": "Bearer t", "x-store-id": "s"}), timeout=5)
+        self.assertEqual(ok.status, 200)
+
+
 class VerifyTests(SpikeCase):
+    def test_header_kind_auth_can_pass_verify(self):
+        c = make_contract()
+        c["auth"] = {"kind": "header", "header": "X-Api-Key", "env_var": "SPIKE_TEST_TOKEN",
+                     "source": c["auth"]["source"]}
+        self.write(c)
+        ev = sp.run_verify(self.dir)
+        self.assertEqual(ev["endpoints_failed"], [])
+        self.assertEqual(ev["endpoints_passed"], ["get-order"])
+
+    def test_unfilled_path_param_in_a_scenario_fails_the_step(self):
+        self.write(make_contract(), {"scenarios": [{"name": "x", "steps": [{"endpoint": "get-order"}]}]})
+        ev = sp.run_verify(self.dir)
+        self.assertIn("get-order", ev["endpoints_failed"])
+        self.assertIn("path parameter not provided", ev["results"][0]["detail"])
+
+    def test_editing_the_scenarios_invalidates_the_verify_evidence(self):
+        self.write(make_contract())
+        sp.run_verify(self.dir)
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 2)
+        (self.dir / "scenarios.json").write_text(json.dumps({"scenarios": []}), encoding="utf-8")
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 1)
+        self.assertIn("verify.json", v["stale_evidence"])
+
     def test_passing_run_writes_evidence_tied_to_the_contract(self):
         self.write(make_contract())
         ev = sp.run_verify(self.dir)
@@ -202,12 +263,19 @@ class _Sandbox(BaseHTTPRequestHandler):
     status = 200
     body = {"id": "o9", "total": 3}
     seen_auth = []
+    redirect_to = None
 
     def log_message(self, *a):
         pass
 
     def do_GET(self):
         type(self).seen_auth.append(self.headers.get("Authorization"))
+        if type(self).redirect_to:
+            self.send_response(302)
+            self.send_header("Location", type(self).redirect_to)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         data = json.dumps(type(self).body).encode()
         self.send_response(type(self).status)
         self.send_header("Content-Type", "application/json")
@@ -221,7 +289,7 @@ class _Sandbox(BaseHTTPRequestHandler):
 class ProbeTests(SpikeCase):
     def setUp(self):
         super().setUp()
-        _Sandbox.status, _Sandbox.body, _Sandbox.seen_auth = 200, {"id": "o9", "total": 3}, []
+        _Sandbox.status, _Sandbox.body, _Sandbox.seen_auth, _Sandbox.redirect_to = 200, {"id": "o9", "total": 3}, [], None
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _Sandbox)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
@@ -229,6 +297,11 @@ class ProbeTests(SpikeCase):
         os.environ["SPIKE_TEST_TOKEN"] = "sekret-value"
         self.addCleanup(lambda: os.environ.pop("SPIKE_TEST_TOKEN", None))
         self.write(make_contract())
+        sp.run_verify(self.dir)  # level 3 is only reachable through level 2
+        # the throwaway server is on loopback; pretend it is a remote sandbox for these tests
+        real = sp._counts_as_sandbox
+        sp._counts_as_sandbox = lambda host: True
+        self.addCleanup(lambda: setattr(sp, "_counts_as_sandbox", real))
 
     def probe(self, **kw):
         args = dict(spike=self.dir, endpoint_id="get-order", base_url=self.base, token_env="",
@@ -285,9 +358,128 @@ class ProbeTests(SpikeCase):
         self.assertIn("production", str(cm.exception))
 
     def test_production_looking_host_allowed_only_with_the_explicit_flag(self):
-        with self.assertRaises(Exception) as cm:  # passes the guard, then fails to connect: not a SystemExit about production
-            self.probe(base_url="https://api.production.invalid", not_production=True)
+        with self.assertRaises(Exception) as cm:  # passes both guards, then fails to connect
+            self.probe(base_url="https://api.production.invalid", not_production=True,
+                       sandbox_host="api.production.invalid")
         self.assertNotIn("looks like production", str(cm.exception))
+        self.assertNotIn("not confirmed", str(cm.exception))
+
+    def test_prod_name_variants_are_caught(self):
+        for host in ("prodapi.example.com", "api-prod1.example.com", "api.prd.example.com", "live2.example.com"):
+            with self.assertRaises(SystemExit) as cm:
+                self.probe(base_url="https://" + host)
+            self.assertIn("production", str(cm.exception), host)
+
+    def test_an_unconfirmed_remote_host_is_refused_even_if_it_does_not_look_like_production(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.probe(base_url="https://api.stripe.example.com")
+        self.assertIn("not confirmed as a sandbox", str(cm.exception))
+        self.assertEqual(_Sandbox.seen_auth, [])
+
+    def test_the_contracts_own_sandbox_host_is_confirmed(self):
+        c = make_contract()
+        c["base_url_sandbox"] = "https://sandbox.example.invalid"
+        self.write(c)
+        with self.assertRaises(Exception) as cm:  # host guard passes; connection then fails
+            self.probe(base_url="")
+        self.assertNotIn("not confirmed", str(cm.exception))
+
+    def test_a_redirect_is_never_followed_and_never_carries_the_token(self):
+        other = ThreadingHTTPServer(("127.0.0.1", 0), _Sandbox)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (other.shutdown(), other.server_close()))
+        _Sandbox.redirect_to = "http://localhost:%d/elsewhere" % other.server_address[1]
+        self.addCleanup(lambda: setattr(_Sandbox, "redirect_to", None))
+        ev = self.probe()
+        self.assertEqual(ev["observed_status"], 302)
+        self.assertFalse(ev["ok"])
+        self.assertEqual(_Sandbox.seen_auth, ["Bearer sekret-value"])  # only the first server saw it, once
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 2)
+
+    def test_a_call_that_stayed_on_this_machine_never_counts_as_sandbox_evidence(self):
+        sp._counts_as_sandbox = lambda host: host not in sp.LOOPBACK  # the real rule
+        ev = self.probe()
+        self.assertTrue(ev["local"])
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 2)
+        self.assertIn("does not count as a sandbox", " ".join(v["endpoints"][0]["notes"]))
+
+    def test_level_3_needs_level_2_first(self):
+        (self.dir / "evidence" / "verify.json").unlink()
+        self.probe()
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 1)
+        self.assertIn("does not raise the level", " ".join(v["endpoints"][0]["notes"]))
+
+    def test_a_failed_stub_run_blocks_level_3(self):
+        self.write(make_contract(), {"scenarios": [{"name": "x", "steps": [
+            {"endpoint": "get-order", "path_params": {"id": "1"}, "expect_fields": ["nope"]}]}]})
+        sp.run_verify(self.dir)
+        self.probe()
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 1)
+        self.assertIn("stub run failed", " ".join(v["endpoints"][0]["notes"]))
+
+    def test_a_later_mismatch_overrides_an_earlier_match(self):
+        self.probe()
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 3)
+        _Sandbox.status = 500
+        self.probe()
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 2)
+        self.assertIn("newest sandbox call did not match", " ".join(v["endpoints"][0]["notes"]))
+        _Sandbox.status = 200
+        self.probe()
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 3)
+
+    def test_an_empty_response_schema_cannot_confirm_anything(self):
+        c = make_contract()
+        c["endpoints"][0]["response"]["schema"] = {}
+        self.write(c)
+        sp.run_verify(self.dir)
+        _Sandbox.body = {"anything": "at all"}
+        self.probe()
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 1)
+        self.assertIn("not documented", " ".join(v["endpoints"][0]["notes"]))
+
+    def test_undocumented_response_rows_hold_the_endpoint_at_documented(self):
+        c = make_contract()
+        c["endpoints"][0]["response"]["source"] = {"kind": "assumed", "ref": ""}
+        self.write(c)
+        sp.run_verify(self.dir)
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 1)
+
+    def test_enum_mismatch_and_map_keys_never_reach_the_evidence_files(self):
+        c = make_contract()
+        c["endpoints"][0]["response"]["schema"] = {
+            "type": "object", "required": ["id"],
+            "properties": {"id": {"type": "string"}, "kind": {"type": "string", "enum": ["a", "b"]},
+                           "by_email": {"type": "object"}}}
+        c["endpoints"][0]["response"]["example"] = {"id": "x", "kind": "a", "by_email": {}}
+        self.write(c)
+        _Sandbox.body = {"id": "o9", "kind": "jane.doe@example.com", "by_email": {"bob@example.com": 1}}
+        self.probe()
+        text = "".join(p.read_text() for p in (self.dir / "evidence").glob("probe-*.json"))
+        self.assertNotIn("jane.doe", text)
+        self.assertNotIn("bob@example", text)
+        self.assertIn("<undeclared keys>", text)
+
+    def test_unfilled_path_placeholder_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.probe(path_params={})
+        self.assertIn("path parameter not provided", str(cm.exception))
+        self.assertEqual(_Sandbox.seen_auth, [])
+
+    def test_a_missing_required_header_stops_before_any_request(self):
+        c = make_contract()
+        c["required_headers"] = [{"name": "x-store-id", "env_var": "SPIKE_TEST_STORE"}]
+        self.write(c)
+        os.environ.pop("SPIKE_TEST_STORE", None)
+        with self.assertRaises(SystemExit) as cm:
+            self.probe()
+        self.assertIn("SPIKE_TEST_STORE", str(cm.exception))
+        self.assertEqual(_Sandbox.seen_auth, [])
 
     def test_no_base_url_anywhere_stops(self):
         with self.assertRaises(SystemExit):
@@ -303,6 +495,14 @@ class CliTests(SpikeCase):
         self.assertEqual(data["endpoints"][0]["source"]["kind"], "assumed")
         with self.assertRaises(SystemExit):
             sp.main(["init", "--spike-dir", str(target), "--api", "orders"])
+
+    def test_init_prints_a_field_guide(self):
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sp.main(["init", "--spike-dir", str(Path(self._tmp.name) / "g"), "--api", "x"])
+        self.assertIn("required_headers", buf.getvalue())
+        self.assertIn("endpoints[].source", buf.getvalue())
 
     def test_scaffold_passes_its_own_verify_but_stays_at_level_0(self):
         target = Path(self._tmp.name) / "new"

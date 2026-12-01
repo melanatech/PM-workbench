@@ -381,6 +381,22 @@
       }
     },
     {
+      "id": "spike_verdict",
+      "label": "API spike verdict",
+      "reader": "the PM, then the engineering lead",
+      "match": {
+        "names": [
+          "*spike-verdict.md"
+        ]
+      },
+      "checks": {
+        "review": true,
+        "numbers": "if_ledger",
+        "product_rules": true,
+        "claims": "inline"
+      }
+    },
+    {
       "id": "readout",
       "label": "Data or research readout",
       "reader": "the team",
@@ -392,8 +408,7 @@
           "*results-memo*.md",
           "*-story.md",
           "*-baseline.md",
-          "*session-report*.md",
-          "*spike-verdict.md"
+          "*session-report*.md"
         ],
         "paths": [
           "outputs/analyses/*.md",

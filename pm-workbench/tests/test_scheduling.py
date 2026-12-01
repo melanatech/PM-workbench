@@ -328,6 +328,23 @@ class CursorEngineTests(WrapperBase):
         self.assertIn("agent login", self.log()[-1]["note"])
 
 
+class PromptTooLongTests(WrapperBase):
+    """2026-12-01: a runner that overflows its context is retried once on Sonnet, and the fallback is logged."""
+
+    def test_overflow_retries_on_sonnet_and_logs_it(self):
+        write(self.fake, "#!/usr/bin/env python3\nimport os, sys\n"
+              "calls = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calls.txt')\n"
+              "open(calls, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+              "if '--model' in sys.argv and sys.argv[sys.argv.index('--model') + 1] == 'sonnet':\n    sys.exit(0)\n"
+              "print('API Error: 400 Prompt is too long')\nsys.exit(1)\n")
+        self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC)
+        result = self.run_task("daily-brief", "--engine", "claude", "--no-probe")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log()[-1]["status"], "ok")
+        self.assertIn("retried on sonnet", self.log()[-1]["note"])
+        self.assertEqual(len(self.calls()), 2)
+
+
 class EngineFallbackTests(WrapperBase):
     """2026-12-01: Claude first; Cursor only when Claude is out of credits; every run starts at Claude again."""
 
@@ -548,7 +565,10 @@ class InstallerTests(unittest.TestCase):
         import plistlib
         out = self.install("--dry-run", "--with-measurement").stdout
         chunks = [c for c in out.split("# ") if c.strip().startswith(str(self.home))]
-        self.assertEqual(len(chunks), 5)
+        self.assertEqual(len(chunks), 6)  # 3 daily jobs, 2 weekly script jobs, the weekly usage review
+        review = plistlib.loads([c for c in chunks if "usage-review.plist" in c][0].split("\n", 1)[1].encode())
+        self.assertEqual(review["StartCalendarInterval"], {"Hour": 16, "Minute": 40, "Weekday": 5})
+        self.assertIn("usage-review", review["ProgramArguments"])
         for chunk in chunks:
             body = chunk.split("\n", 1)[1].encode()
             data = plistlib.loads(body)

@@ -4,7 +4,8 @@
 # launchd runs a missed calendar job once at wake; cron skips it.
 # --with-measurement also installs the two no-model script jobs (Fridays: metrics-snapshot 16:00,
 # workbench-health 16:15) and the weekly usage review (Fridays 16:40, Sonnet: /report workbench-health writes
-# outputs/usage/<date>-review.md and a post-mortem for each failed job). Opt in only after the three above have run cleanly for a week.
+# outputs/usage/<date>-review.md and a post-mortem for each failed job), plus the monthly editor-insights job
+# (day 1, 9:20: Claude Code /insights and Codex session insights, so the review has fresh session judgments). Opt in only after the three above have run cleanly for a week.
 # --with-remeasure also installs the monthly no-model complaints re-measure (day 1 of each month, 16:30;
 # scripts/workbench_complaints.py through run_scheduled.py, so it gets the same logging and banners).
 #
@@ -67,6 +68,7 @@ LABELS=(
   com.pm-workbench.metrics-snapshot
   com.pm-workbench.workbench-health
   com.pm-workbench.usage-review
+  com.pm-workbench.editor-insights
   com.pm-workbench.complaints-remeasure
 )
 
@@ -224,6 +226,7 @@ if [[ "$MEASUREMENT" -eq 1 ]]; then
   install_one metrics-snapshot "$(calendar_weekly 5 16 0)" metrics-snapshot
   install_one workbench-health "$(calendar_weekly 5 16 15)" workbench-health
   install_one usage-review "$(calendar_weekly 5 16 40)" usage-review --once-per-day
+  install_one editor-insights "$(calendar_monthly 1 9 20)" editor-insights
 fi
 if [[ "$REMEASURE" -eq 1 ]]; then
   install_one complaints-remeasure "$(calendar_monthly 1 16 30)" complaints-remeasure

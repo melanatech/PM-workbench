@@ -565,7 +565,7 @@ class InstallerTests(unittest.TestCase):
         import plistlib
         out = self.install("--dry-run", "--with-measurement").stdout
         chunks = [c for c in out.split("# ") if c.strip().startswith(str(self.home))]
-        self.assertEqual(len(chunks), 6)  # 3 daily jobs, 2 weekly script jobs, the weekly usage review
+        self.assertEqual(len(chunks), 7)  # 3 daily jobs, 2 weekly script jobs, the weekly usage review, monthly insights
         review = plistlib.loads([c for c in chunks if "usage-review.plist" in c][0].split("\n", 1)[1].encode())
         self.assertEqual(review["StartCalendarInterval"], {"Hour": 16, "Minute": 40, "Weekday": 5})
         self.assertIn("usage-review", review["ProgramArguments"])

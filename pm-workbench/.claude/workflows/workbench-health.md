@@ -21,11 +21,12 @@ This is a usage review, not a counter. It answers: **how I am using the workbenc
    - **Where things go wrong**: 3-5 themes. Each has two real examples from transcripts or facets, the cost or time it took when the pack shows it, and its kit status from step 4.
    - **What changed since the last review**: what the last review said to fix, what was built, and whether the friction moved. Association, not causation.
    - **Cost**: spend by model and by job, the most expensive sessions and why, against the previous review. Never divide spend by files, rows or decisions.
-   - **Suggestions**: ranked. For each: the change, why (the friction it removes, with evidence), the smallest version, and whether it is a rule, a hook, a workflow change or a habit. Separate what the kit should change from what the PM could do differently.
+   - **Suggestions**: ranked. Do not suggest anything the PM has rejected; read `reference/context/workflow-notes.md` under workbench-health for that list. For each: the change, why (the friction it removes, with evidence), the smallest version, and whether it is a rule, a hook, a workflow change or a habit. Separate what the kit should change from what the PM could do differently.
    - **What we cannot claim**: the gaps in the data (unjudged sessions, transcripts deleted after 30 days, list-price estimates).
    - **Appendix: counts**: the output of `python3 scripts/workbench_health.py`.
-6. Write a post-mortem for each job that failed in the window (Postmortem, below). One file per job.
-7. Dispatch `draft-reviewer` once on the review. Fix what holds. Then tell the PM in at most 150 words: the three findings that matter most and the link.
+6. Monthly (the first review of a month), also write the impact story, `outputs/usage/<date>-impact-story.md`, with its number ledger: what the month produced (Jira created and updated, decisions, commitments, evidence, drafts delivered, kit changes), what it cost (spend by model, your active time), the trade between them, which changes should show up next month and how the next review checks, and what cannot be claimed. Its sections: Executive summary, So what, What it produced, The trade, What changed in the workbench and what that should change next month, What we cannot claim, Sources. Never divide spend by an output count. Link it from the review.
+7. Write a post-mortem for each job that failed in the window (Postmortem, below). One file per job.
+8. Dispatch `draft-reviewer` once on the review and once on the impact story. Fix what holds. Then tell the PM in at most 150 words: the three findings that matter most and the link.
 
 Write for the PM. Plain words, no workbench ids or register names in the review's prose. Every claim cites a session id, a file, or a pack line.
 

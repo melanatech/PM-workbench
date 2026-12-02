@@ -86,6 +86,12 @@ class ReviewCap(Base):
         self.assertEqual(self.review(draft="drafts/other.md").returncode, 0)
         self.assertEqual(self.review(session="s2").returncode, 0)
 
+    def test_files_named_as_sources_do_not_count_as_reviews(self):
+        self.review(); self.review()
+        other = self.hook("Agent", {"subagent_type": "draft-reviewer", "model": "sonnet",
+                                    "prompt": "Review drafts/story.md. Check it against drafts/brief.md and drafts/story-number-ledger.md."})
+        self.assertEqual(other.returncode, 0, other.stderr)
+
     def test_the_pm_can_lift_the_cap_for_a_while(self):
         self.review(); self.review()
         (self.root / "state").mkdir(exist_ok=True)

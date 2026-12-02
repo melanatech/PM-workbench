@@ -21,6 +21,8 @@ def audience_is_external(text: str) -> bool:
         return False
     return re.search(r"(?m)^audience:\s*external\s*$", match.group(1)) is not None
 
+MACHINE_FILES = {"state/job-card.md"}
+
 WATCHED = (
     "outputs/", "drafts/", "learning/",
     "reference/context/", "state/",
@@ -33,6 +35,8 @@ try:
     r = rel(path)
     if not r.endswith(".md") or not r.startswith(WATCHED):
         sys.exit(0)
+    if r in MACHINE_FILES:
+        sys.exit(0)  # read by scripts, not people: a link there helps nobody
     full = os.path.join(root(), r)
     if not os.path.isfile(full):
         sys.exit(0)

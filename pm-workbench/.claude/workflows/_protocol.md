@@ -36,15 +36,9 @@ Before the first tool call of a workflow step, list that step's reads. Batch the
 
 `daily-brief`, `weekly-update`, and `jira-reconcile` each open with their own gather list. Other workflows follow this rule even when they do not repeat the list.
 
-## 2c. Read and state scope before writing (Standard and Deep)
+## 2c. Job card before a big job (enforced)
 
-A job that will write a brief, plan, roadmap, page, PRD, ticket set or several files starts with one short message, before any write:
-
-1. **Read:** the files, uploads, pages and code it read for this job, by name. Uploaded research and the PM's own examples come first, before any outside source. If the PM said a page or file is inaccessible, do not try it again.
-2. **Will change:** the files and the fields it will change (for Jira or Confluence: which items and which fields). Anything the PM set (a quarter, an owner, a date, a placement) is listed as "keep" unless the PM asked to change it.
-3. **Assumptions:** at most three, each one line, each with the source it came from or "none, guess".
-
-Then wait for the PM's OK. Fast runs and pure lookups skip this. A run that changes something not listed under "will change" has gone out of scope: stop and say so.
+A job that writes drafts, plans, PRDs, pages or tickets, or that dispatches more than one subagent, starts with a job card at `state/job-card.md` (template: `reference/templates/job-card.md`). The card is the scope, stated before any write: the job, audience, stop rule, the streams it will write, what it read (the PM's uploads and examples first), the values it must keep (quarters, owners, dates, placements, Done items), and at most three assumptions. Show it to the PM in one short message and put their OK on `approved:`. `.claude/hooks/check_job_card.py` blocks a gated write and a second subagent until the card is complete and approved, and blocks a write outside the card's streams. A page or file the PM said is inaccessible is not tried again. Scheduled runs are exempt: their workflow bounds them.
 
 ## 2d. Checks have a budget
 

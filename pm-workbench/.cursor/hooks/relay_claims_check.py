@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""afterAgentResponse: record replies that carry unsourced absence/person claims.
+"""afterAgentResponse: record replies that name a person without a source or the wrong PM.
+
+Absence claims ("no PRD") are not checked in replies; subagentStop checks them in
+worker results.
 
 afterAgentResponse is observe-only (Cursor returns an empty response), and the
 stop hook does not fire on turns started by a subagent-completion notice. So a
@@ -15,11 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _common import (  # noqa: E402
     add_relay_failure,
+    add_sourced_keys,
     claims_verdict,
     emit,
+    get_sourced_keys,
     log_decision,
     project_root,
     read_stdin_json,
+    sourced_table_keys,
 )
 
 
@@ -28,7 +34,8 @@ def main() -> int:
     root = project_root(payload)
     text = payload.get("text") or ""
     session_id = payload.get("conversation_id") or payload.get("session_id") or ""
-    verdict = claims_verdict(text, root)
+    verdict = claims_verdict(text, root, mode="reply", sourced_keys=get_sourced_keys(root, session_id))
+    add_sourced_keys(root, session_id, sourced_table_keys(text))
     row = {
         "hook": "afterAgentResponse",
         "conversation_id": session_id,

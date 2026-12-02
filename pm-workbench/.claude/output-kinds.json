@@ -284,9 +284,10 @@
       },
       "checks": {
         "product_rules": true,
-        "claims": "inline",
+        "claims": "off",
         "ownership": true
-      }
+      },
+      "claims_note": "off since 2026-12-01: the PM reads these to approve or work from, and the claims check looped on them (Nov 7)."
     },
     {
       "id": "board",
@@ -438,9 +439,10 @@
         "review": true,
         "numbers": "if_ledger",
         "product_rules": true,
-        "claims": "inline",
+        "claims": "off",
         "approval": true
-      }
+      },
+      "claims_note": "off since 2026-12-01: the PM reads these to approve or work from, and the claims check looped on them (Nov 7)."
     },
     {
       "id": "working_notes",

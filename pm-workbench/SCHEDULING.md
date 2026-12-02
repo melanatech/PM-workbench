@@ -46,10 +46,11 @@ Suggested set:
 | monthly-review | 1st of the month, 8:50 | `monthly-review` |
 | usage-review | Weekly, Fri 16:40 | `usage-review` (Sonnet: how you use the workbench, where it goes wrong, cost and suggestions; writes `outputs/usage/<date>-review.md`. Installed with `--with-measurement`.) |
 
-**Editor insights reports feed the usage review.** It reads each editor's own report when one exists:
+**Editor insights reports feed the usage review.** The monthly `editor-insights` job (day 1, 9:20; `scripts/editor_insights.py`, installed with `--with-measurement`) refreshes both:
 
-- Claude Code: run `/insights` once a month. It writes `~/.claude/usage-data/report-*.html` and per-session judgments in `~/.claude/usage-data/facets/`. It uses your Claude session and cannot run headless, so the session notice reminds you when the newest report is more than 35 days old.
-- Codex: a monthly Codex session-insights job, if you set one up in Codex, writes `~/.codex/usage-data/session-insights/<YYYY-MM>/report.json` and `report.html`. The review copies the newest into `outputs/usage/` and uses its findings. The kit does not install that job; set it up in Codex.
+- Claude Code: it runs `claude -p /insights`, which writes `~/.claude/usage-data/report-*.html` and per-session judgments in `~/.claude/usage-data/facets/`. About $1.50 a month at list price.
+- Codex: it runs [codex-session-insights](https://github.com/search?q=codex-session-insights&type=repositories) (`npx codex-session-insights`), a community tool that reads local Codex sessions and writes an HTML and JSON report modelled on Claude Code's `/insights`. If you already scheduled it inside Codex (a `run-monthly.sh` under `~/.codex/session-insights/`), the job runs that instead. Reports land in `~/.codex/usage-data/session-insights/<YYYY-MM>/`. Another community option, `codex-insights` (a bash and jq script that calls `codex exec`), produces a similar report; the job does not use it.
+- Both reports are copied into `outputs/usage/` so the review can link them.
 - Cursor has no insights report. The review reads Cursor agent transcripts directly.
 
 Pick minutes that are not :00 or :30 if exact time matters; the API is busiest then.

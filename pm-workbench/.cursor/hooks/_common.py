@@ -488,6 +488,7 @@ def run_voice_check(root: Path, artifact: Path) -> tuple[str, str]:
 REVIEWER_TYPE = "draft-reviewer"
 REVIEWER_FILE = "agents/draft-reviewer.md"
 REVIEWS_KEY = "draft_reviews"
+REVIEWED_IN_SESSION_KEY = "draft_reviewed_in_session"
 
 
 def is_draft_review(payload: dict[str, Any]) -> bool:
@@ -517,12 +518,21 @@ def mark_reviewed(root: Path, session_id: str | None, task: str = "") -> list[st
     reviews = status.setdefault(REVIEWS_KEY, {})
     candidates = [rel for rel in arts if needs_draft_review(rel, root) and (root / rel).is_file()]
     named = [rel for rel in candidates if rel in (task or "")]
+    in_session = status.setdefault(REVIEWED_IN_SESSION_KEY, {})
     marked = []
     for rel in named or candidates:
         reviews[rel] = file_hash(root / rel)
+        in_session[f"{session_id}|{rel}"] = True
         marked.append(rel)
     save_status(root, status)
     return marked
+
+
+def reviewed_in_session(root: Path, session_id: str | None, rel: str) -> bool:
+    """True once a draft has had one review in this chat; edits that apply its findings do not re-trigger it."""
+    if not session_id:
+        return False
+    return bool((load_status(root).get(REVIEWED_IN_SESSION_KEY) or {}).get(f"{session_id}|{rel}"))
 
 
 def reviews_pending(root: Path, session_id: str | None) -> list[tuple[str, str]]:
@@ -778,6 +788,12 @@ def run_claims_check(root: Path, artifact: Path, mode: str, config: dict[str, An
     verdict = claims_verdict(text, root, mode="file", sidecar=side)
     if verdict["ok"]:
         return ("pass" if verdict["flagged"] else "n/a"), ""
+    # An assignee or owner the file got from Jira (an issue key on the same line) is sourced by that key. The check
+    # was failing working files over "Assigned to X" lines copied from Jira, which is the Nov 7 loop.
+    found = verdict["found"]
+    keyed = [p for p in found.get("people", []) if _ISSUE_KEY_RE.search(_line_at(text, text.find(p)) if p in text else "")]
+    if keyed and not found.get("absence") and not found.get("wrong_pm") and len(keyed) == len(found.get("people", [])):
+        return "pass", ""
     where = "in the sentence, the number ledger, or the .sources.md sidecar" if mode == "sidecar" else "in the sentence"
     return "fail", f"{verdict['table']} (cite it {where}); found {verdict['found']}"
 

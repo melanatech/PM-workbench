@@ -178,9 +178,10 @@ def insights_overdue():
     except OSError:
         stamps = []
     if not stamps:
-        return "Run /insights once so the usage review has session judgments."
+        return "No /insights report yet; the monthly editor-insights job writes one."
     age = (now() - datetime.datetime.fromtimestamp(max(stamps))).days
-    return f"/insights is {age} days old; run it before the next usage review." if age > INSIGHTS_DUE_DAYS else ""
+    return (f"/insights is {age} days old: the monthly editor-insights job has not run "
+            "(python3 scripts/run_scheduled.py editor-insights).") if age > INSIGHTS_DUE_DAYS else ""
 
 
 def review_overdue():

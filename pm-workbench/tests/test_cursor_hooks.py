@@ -352,3 +352,39 @@ class RelayRecorder(HookBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaimFalsePositives(unittest.TestCase):
+    """2026-11-05 and 11-07: the claims check failed working files over Jira assignees and 'no PRD', then looped."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cursor_common_for_claims", WORKBENCH / ".cursor" / "hooks" / "_common.py")
+        self.g = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.g)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        shutil.copytree(WORKBENCH / ".claude", self.root / ".claude", ignore=shutil.ignore_patterns("settings*.json"))
+        (self.root / "scripts").mkdir()
+        shutil.copy(WORKBENCH / "scripts" / "output_kinds.py", self.root / "scripts")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def check(self, rel, text):
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        scope = self.g.gate_scope(self.root, rel)
+        return self.g.run_claims_check(self.root, p, scope["claims"], {})[0] if scope["claims"] != "off" else "off"
+
+    def test_an_assignee_on_a_jira_line_is_sourced_by_the_key(self):
+        self.assertEqual(self.check("drafts/jira-tickets.md", "PROJ-12 Assigned to Dana for the backend\n"), "pass")
+        self.assertEqual(self.check("drafts/jira-tickets.md", "Assigned to Dana for the backend\n"), "fail")
+
+    def test_change_lists_and_todo_drafts_skip_the_claims_check(self):
+        self.assertEqual(self.check("outputs/x/CHANGE-LIST.md", "Assigned to Dana. Item 4 has no PRD yet.\n"), "off")
+        self.assertEqual(self.check("outputs/todo-drafts/TODO-1.md", "Assigned to Dana.\n"), "off")
+
+    def test_no_prd_in_a_working_file_is_not_a_claim(self):
+        self.assertIn(self.check("outputs/daily/2026-01-05-notes.md", "Item 4 has no PRD yet.\n"), ("n/a", "pass"))

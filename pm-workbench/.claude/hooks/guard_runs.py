@@ -95,7 +95,11 @@ def agent_guard(base: Path, data: dict) -> None:
     if kind != "draft-reviewer" and "agents/draft-reviewer.md" not in prompt:
         return
     session = data.get("session_id") or "chat"
-    drafts = sorted(set(re.findall(r"(?:drafts|outputs)/[\w./ -]+?\.(?:md|html)", prompt)))
+    # Only the draft under review counts: the first path in the prompt ("Review this draft: <path>"). Files the
+    # prompt names as sources to check against are not being reviewed.
+    named = re.findall(r"(?:drafts|outputs)/[\w./ -]+?\.(?:md|html)", prompt)
+    named = [d for d in named if "-number-ledger" not in d and ".sources." not in d]
+    drafts = named[:1]
     if not drafts:
         return
     counts = review_counts(base)

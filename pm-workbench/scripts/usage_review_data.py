@@ -365,7 +365,7 @@ def build(root: Path, home: Path, since: dt.datetime, kit: Path | None, until: d
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
+    ap.add_argument("--root", default=os.getcwd(), help="live workspace (default: the working directory)")
     ap.add_argument("--home", default=os.path.expanduser("~"))
     ap.add_argument("--since", help="YYYY-MM-DD (default: 30 days ago)")
     ap.add_argument("--until", help="YYYY-MM-DDTHH:MM cutoff, so a finished review's numbers stop moving")

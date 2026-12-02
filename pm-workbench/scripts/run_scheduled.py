@@ -89,6 +89,7 @@ SCRIPT_TASKS = {
     "workbench-health": ["scripts/workbench_health.py"],
     "decisions-integrity": ["scripts/register_view.py", "integrity", "decisions"],
     "complaints-remeasure": ["scripts/workbench_complaints.py"],
+    "editor-insights": ["scripts/editor_insights.py"],
 }
 # Deliberately short. Writes, edits and `python3 scripts/*` are already allowed (and scoped to outputs/, registers/,
 # state/ and logs/) by .claude/settings.json, which also applies to `claude -p`; listing a bare Write or Edit here

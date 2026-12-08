@@ -8,6 +8,17 @@ Claude Code stays the primary editor. Codex (CLI and the VS Code extension) is t
 | Cursor | `.cursor/rules/workbench.mdc` | `.cursor/commands/` points at the Claude commands | same skill files if the editor loads them | `.cursor/agents/`, rendered from `.claude/agents/` by `scripts/render_cursor_agents.py` with the model from `routes.json` `cursor_models` | `.cursor/hooks.json` | `.cursor/mcp.json.example` only. Live config stays out of the kit. |
 | Codex | `AGENTS.md` | `.codex/prompts/` | `.agents/skills` when present | `.codex/agents/` (no model pinned; the session model applies) | `.codex/hooks.json.example` plus the Python hooks | `.codex/config.toml.example` |
 | VS Code Copilot | `.github/copilot-instructions.md` | `.github/prompts/` | not loaded as skills | none | none. The instruction file states the gates. It does not block a write. | none |
+| OpenCode (alone, or inside T3 Code) | `AGENTS.md` | none | `.claude/skills/` and `.agents/skills` load on their own; plugin skills through the generated config | none | `.opencode/plugins/claude-hooks-bridge.ts` runs the Claude hooks and any `.codex/hooks.json` tool hooks | `.opencode/opencode.jsonc`, generated on each machine |
+
+## OpenCode and T3 Code
+
+OpenCode gives access to every model a company gateway offers. T3 Code is a desktop window over Claude, Codex and OpenCode. Neither reads Claude hooks, plugin-bundled skills or MCP servers by itself, so the kit ships three files in `.opencode/`:
+
+- `plugins/claude-hooks-bridge.ts` runs the workspace's Claude hooks (and the tool hooks in `.codex/hooks.json`) before and after each OpenCode tool call. A block or deny stops the call, an ask prompts the PM, and a crashed or slow hook fails open. It does not run session-start or prompt-submit reminders, hooks that block a Stop, or the subagent and model-routing hooks.
+- `sync-from-claude.py` writes `.opencode/opencode.jsonc` from the Claude plugins, Claude MCP servers and `.mcp.json` already on the machine. Rerun it after installing or updating a plugin. Servers to leave out, switch off or add go in `.opencode/sync-local.json` (copy `sync-local.json.example`). The generated config and `sync-local.json` stay out of git.
+- `test/bridge.test.mjs` checks the bridge with `node .opencode/test/bridge.test.mjs`. It needs no model.
+
+Set `T3CODE_TELEMETRY_ENABLED=false` and `DO_NOT_TRACK=1` in the shell profile to turn T3 telemetry off.
 
 ## File check
 

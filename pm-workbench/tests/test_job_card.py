@@ -89,6 +89,92 @@ class JobCardGate(unittest.TestCase):
         out = self.hook("Write", {"file_path": str(self.root / "drafts/brief.md")}, env_extra={"PM_SCHEDULED_TASK": "inbox-watch"})
         self.assertEqual(out.returncode, 0)
 
+    def job_card(self, name, approved="PM said go, 2026-12-04", streams="vision-plan-revision"):
+        folder = self.root / "state" / "job-cards"
+        folder.mkdir(exist_ok=True)
+        text = CARD.format(approved=approved).replace("streams: roadmap-grooming, prds", f"streams: {streams}")
+        (folder / f"{name}.md").write_text(text)
+
+    def cli(self):
+        return subprocess.run([sys.executable, str(self.root / "scripts" / "job_card.py"), "--root", str(self.root), "check"],
+                              capture_output=True, text=True)
+
+    def test_two_cards_coexist_an_approved_job_and_a_pending_one(self):
+        self.job_card("job-a", streams="roadmap-grooming, prds")
+        self.job_card("job-b", approved="pending", streams="launches")
+        self.assertEqual(self.write("outputs/roadmap-grooming/plan.md").returncode, 0)
+        self.assertEqual(self.write("outputs/prds/x/prd.md").returncode, 0)
+        out = self.write("outputs/launches/x/notes.md")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("job-cards/job-b.md covers this path but is not usable yet", out.stderr)
+        self.assertIn("not approved", out.stderr)
+        self.assertIn("job-cards/job-a.md (roadmap-grooming, prds)", out.stderr)
+        agent = {"subagent_type": "general-purpose", "model": "sonnet", "prompt": "x"}
+        self.assertEqual(self.hook("Agent", agent).returncode, 0)
+        self.assertEqual(self.hook("Agent", agent).returncode, 0)
+
+    def test_a_pending_card_alone_still_blocks_its_own_streams_and_dispatches(self):
+        self.job_card("job-b", approved="pending", streams="launches")
+        out = self.write("outputs/launches/x/notes.md")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("not approved", out.stderr)
+        agent = {"subagent_type": "general-purpose", "model": "sonnet", "prompt": "x"}
+        self.hook("Agent", agent)
+        self.assertEqual(self.hook("Agent", agent).returncode, 2)
+
+    def test_the_legacy_card_and_a_job_card_cover_each_other_s_streams(self):
+        self.card()
+        self.job_card("job-b", streams="launches")
+        self.assertEqual(self.write("outputs/roadmap-grooming/plan.md").returncode, 0)
+        self.assertEqual(self.write("outputs/launches/x/notes.md").returncode, 0)
+        out = self.write("outputs/external/x.md")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("workstream not on any approved job card", out.stderr)
+
+    def test_an_incomplete_card_does_not_block_an_approved_one(self):
+        self.job_card("job-a", streams="drafts")
+        (self.root / "state" / "job-cards" / "job-b.md").write_text("enforce: on\njob: x\nstreams: drafts\napproved: go\n")
+        self.assertEqual(self.write("drafts/brief.md").returncode, 0)
+
+    def test_streams_split_on_commas_and_semicolons(self):
+        sys.path.insert(0, str(KIT / "scripts"))
+        import job_card
+        card = job_card.parse_card("streams: roadmap-grooming; prds, launches ;external\n")
+        self.assertEqual(card.streams, ("roadmap-grooming", "prds", "launches", "external"))
+        self.job_card("job-a", streams="roadmap-grooming; prds")
+        self.assertEqual(self.write("outputs/prds/x/prd.md").returncode, 0)
+        self.assertEqual(self.write("outputs/roadmap-grooming/plan.md").returncode, 0)
+
+    def test_load_cards_reads_the_legacy_card_and_every_job_card(self):
+        sys.path.insert(0, str(KIT / "scripts"))
+        import job_card
+        self.card()
+        self.job_card("job-a")
+        self.job_card("job-b", approved="pending")
+        cards = job_card.load_cards(self.root)
+        self.assertEqual([c.source for c in cards], ["state/job-card.md", "state/job-cards/job-a.md", "state/job-cards/job-b.md"])
+        self.assertEqual(job_card.load_card(self.root).source, "state/job-card.md")
+
+    def test_cli_is_ok_with_one_approved_card_and_names_files_otherwise(self):
+        self.job_card("job-b", approved="pending")
+        out = self.cli()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("job-cards/job-b.md", out.stderr)
+        self.job_card("job-a")
+        out = self.cli()
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("job-card: ok", out.stdout)
+
+    def test_the_checkpoint_gate_is_active_when_any_card_is_active(self):
+        sys.path.insert(0, str(KIT / "scripts"))
+        import job_card
+        self.job_card("job-a")
+        self.job_card("job-b", approved="pending")
+        (self.root / "state" / "job-cards" / "job-a.md").write_text(
+            (self.root / "state" / "job-cards" / "job-a.md").read_text() + "draft: drafts/a.md\n")
+        cards = job_card.load_cards(self.root)
+        self.assertEqual([c.source for c in job_card.active_cards(cards, self.root)], ["state/job-cards/job-a.md"])
+
     def test_wired_in_every_profile(self):
         for name in PROFILES:
             self.assertIn("check_job_card.py", json.dumps(json.loads((KIT / ".claude" / name).read_text())["hooks"]["PreToolUse"]), name)

@@ -19,7 +19,16 @@ BIG = 120 * 1024 * 1024
 
 def tier(model):
     m = (model or "").lower()
-    return next((t for t in PRICES if t in m), "")
+    for t in PRICES:
+        if t in m:
+            return t
+    if "luna" in m:
+        return "haiku"
+    if "astra" in m:
+        return "opus"
+    if any(k in m for k in ("terra", "sol", "argon", "carbon", "codex", "wonder")):
+        return "sonnet"
+    return ""
 
 
 def usage_cost(model, usage):
@@ -109,12 +118,28 @@ def main():
             part, n, _ = scan(str(path), since)
             merge(turn, part)
             sub_calls += n
+        if not calls and (data.get("input_tokens") or data.get("output_tokens") or data.get("cache_read_tokens")):
+            m = tier(data.get("model") or "sonnet") or "sonnet"
+            turn[m] = usage_cost(
+                m,
+                {
+                    "input_tokens": int(data.get("input_tokens") or 0),
+                    "output_tokens": int(data.get("output_tokens") or 0),
+                    "cache_read_input_tokens": int(data.get("cache_read_tokens") or 0),
+                    "cache_creation_input_tokens": int(data.get("cache_write_tokens") or 0),
+                },
+            )
+            calls = max(int(data.get("loop_count") or 1), 1)
         session, small = {}, os.path.getsize(transcript) < BIG
         if small:
             merge(session, scan(transcript)[0])
             for path in subs:
                 if path.stat().st_size < BIG:
                     merge(session, scan(str(path))[0])
+            if not session and turn:
+                merge(session, turn)
+        if not calls:
+            sys.exit(0)
         total = sum(turn.values())
         split = " · ".join(f"{m} {money(c)}" for m, c in sorted(turn.items(), key=lambda kv: -kv[1]) if c >= 0.005)
         parts = [f"This turn ≈ {money(total)}" + (f" ({split})" if split else ""),
@@ -125,10 +150,13 @@ def main():
         if turn.get("opus", 0) >= 1.0 and turn.get("opus", 0) >= total * 0.5:
             line += " ⚠ Opus is over half of this turn"
         try:
-            base = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or ".")
+            roots = data.get("workspace_roots")
+            fallback_cwd = roots[0] if isinstance(roots, list) and roots else "."
+            base = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or fallback_cwd)
             folder = base / "state" / "hooks"
             folder.mkdir(parents=True, exist_ok=True)
-            row = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "session": data.get("session_id"),
+            row = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                   "session": data.get("session_id") or data.get("conversation_id"),
                    "turn_usd": round(total, 4), "by_model": {m: round(c, 4) for m, c in turn.items()}, "calls": calls,
                    "subagent_calls": sub_calls}
             with (folder / "turn-cost.jsonl").open("a", encoding="utf-8") as fh:

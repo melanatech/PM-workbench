@@ -1,7 +1,6 @@
 # CLAUDE.md — persistent context, read automatically every session
 
 @reference/context/pm-brain.md
-@reference/context/settled-facts.md
 
 ## Who I am
 
@@ -29,7 +28,9 @@ Personal, company, and project specifics live in `.claude/CLAUDE.local.md` or `r
 
 Recommend, then ask once. Use `[NEEDS INPUT]` only for a missing fact that would change the recommendation.
 
-The reply is the answer or the artifact. Do not narrate the work: what you looked at, read, or reviewed, or the steps you took. One line is enough when a source choice was a real choice (rule 18). This applies in every mode, not only to a product brief.
+**Circuit breaker on pushback (all modes, all harnesses).** When the PM pushes back on framing, altitude, quality, or direction, do not generate another full draft in the same loop. Stop rewriting, diagnose why the frame missed (wrong altitude, relying on secondary summaries instead of primary sources, or missing live context outside the workspace), ask 1–3 pointed framing questions, and provide ready-to-paste companion-agent prompts (`.claude/workflows/_operator-rules.md` § Companion agents) for any live chat thread, shared deck, or external doc not in the workspace before drafting again.
+
+The reply is the answer or the artifact. Do not narrate the work: what you looked at, read, or reviewed, or the steps you took. Between tool calls write nothing except a `Draft:`, `Blocked:` or `Question:` line. On a big job the draft file is how the PM sees progress (`_protocol.md` § 2c). One line is enough when a source choice was a real choice (rule 18). This applies in every mode, not only to a product brief.
 
 ## PM brain (all modes)
 

@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -109,6 +110,155 @@ class Cli(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(out.stdout.strip(), "A line.")
             self.assertIn("alt model", out.stderr)
+
+
+FAKE_AGENT = """#!/usr/bin/env python3
+import json, os, sys, time
+args = sys.argv[1:]
+open(os.environ["FAKE_ARGS"], "a").write(json.dumps(args) + "\\n")
+mode = os.environ.get("FAKE_MODE", "ok")
+def emit(**e): print(json.dumps(e), flush=True)
+if mode == "hang":
+    time.sleep(60)
+if mode == "fail":
+    sys.exit(1)
+emit(type="tool_call", subtype="started", tool_call={"getMcpToolsToolCall": {}})
+emit(type="tool_call", subtype="started", tool_call={"webSearchToolCall": {}})
+emit(type="tool_call", subtype="started", tool_call={"webFetchToolCall": {}})
+if mode == "shell":
+    emit(type="tool_call", subtype="started", tool_call={"shellToolCall": {}})
+    time.sleep(30)
+if mode == "task":
+    emit(type="tool_call", subtype="started", tool_call={"taskToolCall": {}})
+    time.sleep(30)
+if mode == "mcp":
+    emit(type="tool_call", subtype="started", tool_call={"mcpToolCall": {}})
+    time.sleep(30)
+q = args[-1].split("Question: ", 1)[-1]
+emit(type="result", result="Answer for: " + q + " ([source, Dec 1 2026](https://example.com/a))")
+"""
+
+
+class Search(unittest.TestCase):
+    def setUp(self):
+        import stat
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name)
+        self.agent = self.dir / "agent"
+        self.agent.write_text(FAKE_AGENT)
+        self.agent.chmod(self.agent.stat().st_mode | stat.S_IEXEC)
+        self.args = self.dir / "args.jsonl"
+        self.env = {**os.environ, "ALT_MODEL_AGENT": str(self.agent), "FAKE_ARGS": str(self.args)}
+
+    def run_search(self, *argv, mode="ok"):
+        cmd = [sys.executable, str(KIT / "scripts" / "alt_model.py"), "search", "--root", str(self.dir), *argv]
+        return subprocess.run(cmd, capture_output=True, text=True, env={**self.env, "FAKE_MODE": mode})
+
+    def calls(self):
+        return [json.loads(l) for l in self.args.read_text().splitlines()] if self.args.exists() else []
+
+    def agent_listing(self, models):
+        """A fake `agent --list-models`: the search resolves its model through this."""
+        script = self.agent.read_text().replace("args = sys.argv[1:]\n", "args = sys.argv[1:]\nif args == ['--list-models']:\n    print(" + repr("\n".join(m + " - x" for m in models)) + "); sys.exit(0)\n", 1)
+        self.agent.write_text(script)
+
+    def test_a_question_is_answered_on_the_web_search_lane_model(self):
+        self.agent_listing(CURSOR)
+        r = self.run_search("what do POS vendors offer for refunds?")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Answer for: what do POS vendors offer for refunds?", r.stdout)
+        a = self.calls()[0]
+        self.assertEqual(a[a.index("--model") + 1], "gpt-5.6-sol-high")
+        for flag in ("-p", "--trust"):
+            self.assertIn(flag, a)
+        self.assertEqual(a[a.index("--mode") + 1], "ask")
+        self.assertEqual(a[a.index("--sandbox") + 1], "enabled")
+        self.assertIn("Do not run commands, start sub-tasks, open a browser", a[-1])
+
+    def test_a_run_that_starts_a_shell_task_or_mcp_tool_is_killed_at_once(self):
+        self.agent_listing(CURSOR)
+        for mode in ("shell", "task", "mcp"):
+            t0 = time.time()
+            r = self.run_search("q", mode=mode)
+            with self.subTest(mode=mode):
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("stopped: the run started", r.stderr)
+                self.assertLess(time.time() - t0, 15)
+
+    def test_listing_mcp_tools_and_native_search_are_allowed(self):
+        self.agent_listing(CURSOR)
+        self.assertEqual(self.run_search("q").returncode, 0)
+
+    def test_a_hung_run_is_killed_at_the_timeout_and_asks_for_native_search(self):
+        self.agent_listing(CURSOR)
+        r = self.run_search("q", "--timeout", "2", mode="hang")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no answer within 2 s", r.stderr)
+        self.assertIn("native WebSearch", r.stderr)
+
+    def test_a_failed_run_exits_2(self):
+        self.agent_listing(CURSOR)
+        self.assertEqual(self.run_search("q", mode="fail").returncode, 2)
+
+    def test_timeout_or_crash_sets_cooldown_so_next_call_returns_at_once(self):
+        self.agent_listing(CURSOR)
+        r1 = self.run_search("q", "--timeout", "1", mode="hang")
+        self.assertEqual(r1.returncode, 2)
+        t0 = time.time()
+        r2 = self.run_search("q", "--timeout", "30", mode="hang")
+        self.assertEqual(r2.returncode, 2)
+        self.assertIn("cooldown active", r2.stderr)
+        self.assertLess(time.time() - t0, 3)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_several_questions_come_back_in_order_and_a_partial_batch_keeps_what_answered(self):
+        self.agent_listing(CURSOR)
+        r = self.run_search("first?", "second?")
+        self.assertLess(r.stdout.index("## first?"), r.stdout.index("## second?"))
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_out_writes_a_file_naming_the_model(self):
+        self.agent_listing(CURSOR)
+        self.run_search("q", "--out", "state/web-search/t.md")
+        text = (self.dir / "state" / "web-search" / "t.md").read_text()
+        self.assertIn("gpt-5.6-sol-high", text)
+        self.assertIn("Answer for: q", text)
+
+    def test_an_email_address_or_a_workspace_id_is_never_sent(self):
+        self.agent_listing(CURSOR)
+        for q in ("does a@example.com use it", "what happened with INIT-12", "see DEC-4"):
+            with self.subTest(q=q):
+                self.assertEqual(self.run_search(q).returncode, 1)
+        self.assertEqual(self.calls(), [])
+        (self.dir / "reference" / "context").mkdir(parents=True)
+        (self.dir / "reference" / "context" / "systems-map.md").write_text("| Key prefix | Tool |\n|---|---|\n| WIDGET | Jira |\n")
+        self.assertEqual(self.run_search("status of WIDGET-77").returncode, 1)
+        self.assertEqual(self.run_search("a widget-12 bolt and the Dec-4 build").returncode, 0)
+
+    def test_a_missing_engine_or_model_exits_2_without_crashing(self):
+        env = {**self.env, "ALT_MODEL_AGENT": str(self.dir / "nope")}
+        r = subprocess.run([sys.executable, str(KIT / "scripts" / "alt_model.py"), "search", "--root", str(self.dir), "q"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("native WebSearch", r.stderr)
+
+    def test_the_forbidden_tool_rule(self):
+        for name in ("shellToolCall", "taskToolCall", "browserToolCall", "computerUseToolCall", "mcpToolCall", "editToolCall"):
+            self.assertTrue(alt_model.forbidden_tool(name), name)
+        for name in ("webSearchToolCall", "webFetchToolCall", "readToolCall", "grepToolCall", "getMcpToolsToolCall"):
+            self.assertFalse(alt_model.forbidden_tool(name), name)
+
+    def test_routes_json_has_a_web_search_lane_on_the_high_tier_and_nothing_automatic(self):
+        alt = alt_model.load_alt()
+        self.assertEqual(alt["task_lanes"]["web-search"], "high")
+        self.assertEqual(alt_model.lane_family(alt, task="web-search"), "sol")
+        routes = (KIT / ".claude" / "workflows" / "routes.json").read_text()
+        self.assertNotIn("engine", json.dumps(json.loads(routes).get("web_search", {})))
+        for name in ("settings.json", "settings.core.json", "settings.full.json"):
+            hooks = json.loads((KIT / ".claude" / name).read_text())["hooks"]["PreToolUse"]
+            routing = [e for e in hooks if "WebSearch" in e.get("matcher", "") and "gate_checkpoints" not in json.dumps(e)]
+            self.assertEqual(routing, [], name)  # nothing reroutes Claude Code's own WebSearch
 
 
 if __name__ == "__main__":

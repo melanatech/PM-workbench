@@ -19,6 +19,14 @@ AUDIT_EVERY = 10
 WORD_CAP = 1500
 
 
+def _cursor_tokens(payload):
+    total = sum(
+        int(payload.get(k) or 0)
+        for k in ("input_tokens", "cache_read_tokens", "cache_write_tokens")
+    )
+    return total if total > 0 else None
+
+
 def start(payload):
     fd, job = tempfile.mkstemp(prefix="sm-job-", suffix=".json", dir=c.project_dir(payload))
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -71,6 +79,30 @@ def run_ops(path, prompt, turn, timeout=60):
     return new
 
 
+def _claim_turn(path, turn_sig):
+    """Deduplicate when both ~/.claude/settings.json and ~/.cursor/hooks.json fire on the same stop."""
+    sig_file = path + ".last-turn"
+    with c.locked(sig_file, wait=10) as got:
+        if not got:
+            return False
+        try:
+            prev = open(sig_file, encoding="utf-8").read().strip()
+        except OSError:
+            prev = ""
+        if prev == turn_sig:
+            return False
+        with open(sig_file, "w", encoding="utf-8") as handle:
+            handle.write(turn_sig)
+        return True
+
+
+def _unclaim_turn(path):
+    try:
+        os.remove(path + ".last-turn")
+    except OSError:
+        pass
+
+
 def worker(job):
     try:
         payload = json.load(open(job, encoding="utf-8"))
@@ -81,6 +113,9 @@ def worker(job):
             os.remove(job)
         except OSError:
             pass
+    tokens = _cursor_tokens(payload)
+    if tokens:
+        c.update_index(payload, last_tokens=tokens)
     rows = c.transcript_entries(payload.get("transcript_path"))
     turns = c.exchanges(rows)
     if not turns:
@@ -90,14 +125,21 @@ def worker(job):
     if len(user.strip()) < 20 and not c.CORRECTION_WORDS.search(user):
         c.log_event(payload, "capture-skipped", reason="short prompt")
         return
+    sig = f"{len(turns)}:{c.prompt_hash(user)}"
+    if not _claim_turn(path, sig):
+        return
     active = c.active_entries(c.load_entries(path))
     new = run_ops(path, capture_prompt(turns[-1], active), len(turns))
     if new is None:
+        _unclaim_turn(path)
         c.log_event(payload, "capture-failed", reason="no model reply (cap, timeout or error)")
         return
     goals = [e["text"] for e in c.active_entries(c.load_entries(path)) if e["section"] == "Goal"]
     goal = goals[0] if goals else None
-    rec = c.update_index(payload, captures_add=1, **({"goal": goal} if goal else {})) or {}
+    extra = {"goal": goal} if goal else {}
+    if tokens:
+        extra["last_tokens"] = tokens
+    rec = c.update_index(payload, captures_add=1, **extra) or {}
     c.log_event(payload, "capture", added=len(new), superseded=sum(len(e["supersedes"]) for e in new))
     if rec.get("captures", 0) % AUDIT_EVERY == 0:
         audit(payload, turns)
@@ -124,8 +166,12 @@ def main():
         return 0
     payload = c.read_payload()
     if payload is None or payload.get("stop_hook_active"):
+        if payload and c.is_cursor(payload):
+            print("{}")
         return 0
     start(payload)
+    if c.is_cursor(payload):
+        print("{}")
     return 0
 
 

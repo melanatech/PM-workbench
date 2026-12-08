@@ -32,6 +32,7 @@ import io
 import json
 import re
 import sys
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -207,6 +208,142 @@ def result_problems(path: Path, named_ok: bool = False) -> list[str]:
     return problems
 
 
+# --- web-search capture axes ---------------------------------------------
+
+_H2_RE = re.compile(r"^##\s+(.+?)\s*$", re.M)
+_URL_RE = re.compile(r"https?://[^\s)>\]\"'`]+")
+_SCOPE_OUT_RE = re.compile(
+    r"\b(out of scope|not in scope|scoped out|scoped to\b|omitted|solutions only|market only)\b",
+    re.I,
+)
+_NO_FORUM_ADMISSION_RE = re.compile(
+    r"\bno\s+(?:community|forum|user)[^.\n]*(?:pulled|fetched|searched|run)\b",
+    re.I,
+)
+_FORUM_HOSTS = (
+    "community.",
+    "reddit.com",
+    "stackoverflow.com",
+    "stackexchange.com",
+    "uservoice.com",
+    "wordpress.org",
+    "trustpilot.",
+    "g2.com",
+    "capterra.",
+    "news.ycombinator.com",
+)
+_FORUM_PATHS = (
+    "/forums/",
+    "/forum/",
+    "/community/",
+    "/discussions/",
+    "/s/question/",
+    "/t/",
+    "/t5/",
+    "/r/",
+    "/questions/",
+    "/threads/",
+    "/issues/",
+)
+_DOC_HOST_PREFIXES = ("docs.", "help.", "developers.", "developer.", "support.")
+_DOC_PATHS = ("/docs/", "/help/", "/manual/", "/article/", "/knowledge-hub/", "/enterprise/blog/")
+
+
+def _h2_sections(text: str) -> dict[str, str]:
+    matches = list(_H2_RE.finditer(text))
+    sections: dict[str, str] = {}
+    for idx, match in enumerate(matches):
+        key = match.group(1).strip().lower()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        sections[key] = text[match.end() : end].strip()
+    return sections
+
+
+def _extract_verified_urls(body: str) -> list[str]:
+    urls: list[str] = []
+    for line in body.splitlines():
+        if re.search(r"\bUNVERIFIED\b", line):
+            continue
+        for raw in _URL_RE.findall(line):
+            urls.append(raw.rstrip(".,;:"))
+    return urls
+
+
+def _url_source_kind(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = (parsed.path or "").lower()
+    if any(part in host for part in _FORUM_HOSTS) or any(seg in path for seg in _FORUM_PATHS):
+        return "forum"
+    if (
+        host.startswith(_DOC_HOST_PREFIXES)
+        or host.endswith(".dev")
+        or any(seg in path for seg in _DOC_PATHS)
+    ):
+        return "vendor_doc"
+    return "research"
+
+
+def web_search_problems(path: Path) -> list[str]:
+    """Check that a state/web-search/*.md capture follows _web-search.md axes and avoids vendor-doc-only Problem/User grounding."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    head_block = "\n".join(text.splitlines()[:15])
+    if re.search(r"\bStatus:\s*BLOCKED\b", head_block, re.I):
+        return []
+    sections = _h2_sections(text)
+    problems: list[str] = []
+    queries_body = sections.get("queries run", "")
+    if "queries run" not in sections or not queries_body.strip():
+        problems.append("missing or empty '## Queries run' section (see .claude/workflows/_web-search.md)")
+    blocked_body = next((v for k, v in sections.items() if k.startswith("blocked")), "")
+
+    prob_in_scope = "problems" in sections and not _SCOPE_OUT_RE.search(sections["problems"])
+    users_in_scope = "users" in sections and not _SCOPE_OUT_RE.search(sections["users"])
+    if "problems" not in sections and "users" not in sections and not _SCOPE_OUT_RE.search(head_block):
+        problems.append("missing '## Problems' and '## Users' sections (include them or state they are out of scope)")
+        return problems
+
+    def _none_fetched_explained(body: str) -> bool:
+        return bool(re.search(r"\bnone fetched\b", body, re.I) and blocked_body.strip())
+
+    if prob_in_scope and _none_fetched_explained(sections["problems"]):
+        prob_in_scope = False
+    if users_in_scope and _none_fetched_explained(sections["users"]):
+        users_in_scope = False
+
+    if not prob_in_scope and not users_in_scope:
+        return problems
+
+    prob_urls = _extract_verified_urls(sections.get("problems", "")) if prob_in_scope else []
+    user_urls = _extract_verified_urls(sections.get("users", "")) if users_in_scope else []
+    combined_kinds = [_url_source_kind(u) for u in prob_urls + user_urls]
+    forum_blocked = bool(re.search(r"\b(forum|community|reddit)\b", blocked_body, re.I))
+
+    if not combined_kinds or all(k == "vendor_doc" for k in combined_kinds):
+        problems.append(
+            "Problems/Users axes cite only vendor documentation (or no verified URLs); "
+            "run user-problem queries across community forums, support threads, or public research"
+        )
+    elif "forum" not in combined_kinds and not (forum_blocked and "research" in combined_kinds):
+        problems.append(
+            "Problems/Users axes include no community, forum, or support-thread URLs; "
+            "search merchant/user forums in addition to headline benchmarks (or note blocked forum queries under ## BLOCKED / UNVERIFIED)"
+        )
+
+    if users_in_scope:
+        users_text = sections.get("users", "")
+        user_kinds = [_url_source_kind(u) for u in user_urls]
+        if _NO_FORUM_ADMISSION_RE.search(users_text) or (user_kinds and all(k == "vendor_doc" for k in user_kinds)):
+            problems.append(
+                "Users axis relies only on vendor documentation; ground '## Users' in community threads, "
+                "forums, or public research (or mark Users out of scope)"
+            )
+    return problems
+
+
 _CITED_PATH = re.compile(r"`([^`\n]+\.(?:csv|md|txt|json))`|\]\(([^)\s]+\.(?:csv|md|txt|json))\)")
 
 
@@ -374,6 +511,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{rel}:{hit.line}: product rule {hit.rule}: {hit.message}\n  {hit.text}")
         if kind.has("result_real"):
             for problem in result_problems(path, named_ok=True):
+                failed = True
+                print(f"{rel}: {problem}")
+        if kind.has("web_search_axes"):
+            for problem in web_search_problems(path):
                 failed = True
                 print(f"{rel}: {problem}")
     return 1 if failed else 0

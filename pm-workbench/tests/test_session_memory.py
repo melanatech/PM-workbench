@@ -108,11 +108,17 @@ class Base(unittest.TestCase):
 
 
 class FailOpen(Base):
-    def test_bad_cursor_and_internal_payloads_do_nothing(self):
+    def test_bad_subagent_and_internal_payloads_do_nothing(self):
         for name in ("keeper.py", "restore.py", "prompt.py", "reading.py"):
             self.assertIsNone(self.run_hook(name, None, raw="not json"))
-            cursor = self.payload(conversation_id="c1", cursor_version="2.0", source="compact", prompt="hello there friend")
-            self.assertIsNone(self.run_hook(name, cursor))
+            subagent_cursor = {
+                "conversation_id": "child-1",
+                "parent_conversation_id": "parent-1",
+                "cursor_version": "2.0",
+                "workspace_roots": [str(self.cwd)],
+                "transcript_path": str(self.transcript),
+            }
+            self.assertIsNone(self.run_hook(name, subagent_cursor))
             self.assertIsNone(self.run_hook(name, self.payload(source="compact", prompt="x" * 40),
                                             SESSION_MEMORY_INTERNAL="1"))
         self.assertFalse(self.home.exists())
@@ -386,8 +392,15 @@ class Install(Base):
         self.assertTrue((claude / "agents" / "session-reader.md").exists())
         self.assertNotIn("SESSION_MEMORY_DIR", (claude / "commands" / "pickup.md").read_text())
         self.assertTrue(list(claude.glob("settings.json.session-memory-backup-*")))
+        cursor_hooks = json.loads((self.tmp / "home" / ".cursor" / "hooks.json").read_text())
+        self.assertEqual(
+            sorted(cursor_hooks["hooks"]),
+            ["beforeSubmitPrompt", "postToolUse", "preCompact", "sessionStart", "stop"],
+        )
+        self.assertTrue((self.tmp / "home" / ".cursor" / "agents" / "session-reader.md").exists())
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(json.loads((claude / "settings.json").read_text()), original)
+        self.assertFalse((self.tmp / "home" / ".cursor" / "hooks.json").exists())
         self.assertEqual((claude / "CLAUDE.md").read_text(), "# mine\n")
         self.assertFalse((claude / "agents" / "session-reader.md").exists())
 
@@ -429,6 +442,84 @@ class Pickup(Base):
                                capture_output=True, text=True, env=self.env())
         self.assertIn("old1", found.stdout)
         self.assertIn("reseller", found.stdout)
+
+
+class CursorPayloads(Base):
+    def cursor_payload(self, event, **extra):
+        return {
+            "hook_event_name": event,
+            "conversation_id": "cur-1",
+            "cursor_version": "2.0",
+            "workspace_roots": [str(self.cwd)],
+            "transcript_path": str(self.transcript),
+            **extra,
+        }
+
+    def test_cursor_keeper_captures_user_query_and_deduplicates_stop(self):
+        self.replies = {"use JSONL": '{"ops": [{"op": "add", "section": "Decisions", "text": "Store registers as JSONL"}]}'}
+        rows = [
+            {
+                "role": "user",
+                "message": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "<user_info>mac</user_info>\n<user_query>\nLet's use JSONL for the register format, final call.\n</user_query>",
+                        }
+                    ]
+                },
+            },
+            {"role": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}},
+        ]
+        self.write_transcript(rows)
+        stop_payload = self.cursor_payload("stop", input_tokens=90000, cache_read_tokens=30000)
+        self.assertEqual(self.run_hook("keeper.py", stop_payload), {})
+        self.assertEqual(self.run_hook("keeper.py", stop_payload), {})
+        self.assertEqual(len(self.call_log()), 1)
+        self.assertEqual([(e["section"], e["text"]) for e in self.active("cur-1")], [("Decisions", "Store registers as JSONL")])
+
+    def test_cursor_precompact_restores_on_next_post_tool_use_and_prompt_queues_reminder(self):
+        import common
+
+        os.environ["SESSION_MEMORY_HOME"] = str(self.home)
+        try:
+            p = {"cwd": str(self.cwd), "session_id": "cur-1"}
+            common.append_entries(
+                common.register_path(p),
+                [{"id": "e1", "section": "Constraints", "text": "Keep all kit files generic", "supersedes": []}],
+            )
+        finally:
+            os.environ.pop("SESSION_MEMORY_HOME", None)
+
+        self.assertEqual(self.run_hook("restore.py", self.cursor_payload("preCompact")), {})
+        self.assertEqual(self.run_hook("prompt.py", self.cursor_payload("beforeSubmitPrompt", prompt="continue")), {})
+
+        flushed = self.run_hook(
+            "reading.py",
+            self.cursor_payload(
+                "postToolUse",
+                tool_name="Read",
+                tool_use_id="tid-1",
+                tool_input={"path": "/a.md"},
+                tool_output="hello",
+            ),
+        )
+        ctx = flushed["additional_context"]
+        self.assertIn("just compacted", ctx)
+        self.assertIn("Keep all kit files generic", ctx)
+        self.assertIn("session-reader", ctx)
+
+        second = self.run_hook(
+            "reading.py",
+            self.cursor_payload(
+                "postToolUse",
+                tool_name="Read",
+                tool_use_id="tid-1",
+                tool_input={"path": "/a.md"},
+                tool_output="hello",
+            ),
+        )
+        self.assertEqual(second, {})
 
 
 if __name__ == "__main__":

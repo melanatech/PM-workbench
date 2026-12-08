@@ -63,7 +63,7 @@ def main() -> int:
             "decision": "pass" if rec.get("ok") else "fail",
             "path": rel,
             "kind": rec.get("kind"),
-            **{k: rec.get(k) for k in ("design", "number", "claims", "kit", "voice", "rules", "labels", "result")},
+            **{k: rec.get(k) for k in ("design", "number", "claims", "kit", "voice", "rules", "labels", "result", "web_search")},
             "ok": rec.get("ok"),
             "messages": rec.get("messages"),
             "conversation_id": payload.get("conversation_id"),

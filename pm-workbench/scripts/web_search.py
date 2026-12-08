@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import html as html_lib
 import json
 import os
@@ -471,14 +472,55 @@ def search(query: str, *, max_results: int = 8) -> list[dict]:
     raise RuntimeError("; ".join(errors) if errors else "no search providers")
 
 
+def search_batch(queries: list[str], *, max_results: int = 8, max_workers: int = 4) -> tuple[list[dict], dict[str, str]]:
+    """Run several queries in parallel, preserving query order and deduplicating URLs across the batch."""
+    cleaned = [q.strip() for q in queries if q and q.strip()]
+    if not cleaned:
+        return [], {}
+
+    def _one(q: str) -> tuple[str, list[dict], str]:
+        try:
+            return q, search(q, max_results=max_results), ""
+        except Exception as err:  # noqa: BLE001
+            return q, [], str(err)
+
+    workers = max(1, min(max_workers, len(cleaned)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        outcomes = list(pool.map(_one, cleaned))
+
+    seen: set[str] = set()
+    merged: list[dict] = []
+    errors: dict[str, str] = {}
+    for q, hits, err in outcomes:
+        if err:
+            errors[q] = err
+            continue
+        for hit in hits:
+            url = hit.get("url") or ""
+            key = url.lower().rstrip("/")
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            merged.append({**hit, "query": q})
+    return merged, errors
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("query", nargs="+", help="search query")
-    parser.add_argument("--max", type=int, default=8, help="max results (default 8)")
+    parser.add_argument("query", nargs="*", help="search query (or pass -q/--query multiple times for a parallel batch)")
+    parser.add_argument(
+        "-q",
+        "--query",
+        dest="queries",
+        action="append",
+        default=[],
+        help="repeatable query string; runs queries in parallel and deduplicates URLs",
+    )
+    parser.add_argument("--max", type=int, default=8, help="max results per query (default 8)")
     parser.add_argument(
         "--json",
         action="store_true",
-        help="print JSON array of {title,url,snippet,provider}",
+        help="print JSON array of {title,url,snippet,provider[,query]}",
     )
     parser.add_argument(
         "--urls-only",
@@ -486,22 +528,39 @@ def main(argv=None) -> int:
         help="print one URL per line",
     )
     args = parser.parse_args(argv)
-    query = " ".join(args.query).strip()
-    if not query:
+    positional = " ".join(args.query).strip()
+    batch = [q.strip() for q in args.queries if q and q.strip()]
+    if positional:
+        batch = [positional, *batch]
+    if not batch:
         print("query required", file=sys.stderr)
         return 1
-    try:
-        hits = search(query, max_results=max(1, args.max))
-    except RuntimeError as err:
-        print(f"web_search failed: {err}", file=sys.stderr)
-        return 2
+
+    max_res = max(1, args.max)
+    if len(batch) == 1:
+        try:
+            hits = search(batch[0], max_results=max_res)
+        except RuntimeError as err:
+            print(f"web_search failed: {err}", file=sys.stderr)
+            return 2
+    else:
+        hits, errors = search_batch(batch, max_results=max_res)
+        for q, err in errors.items():
+            print(f"web_search failed for {q!r}: {err}", file=sys.stderr)
+        if not hits and errors:
+            return 2
+
     if args.json:
         print(json.dumps(hits, ensure_ascii=False, indent=2))
     elif args.urls_only:
         for hit in hits:
             print(hit["url"])
     else:
+        last_q = None
         for i, hit in enumerate(hits, 1):
+            if len(batch) > 1 and hit.get("query") != last_q:
+                last_q = hit.get("query")
+                print(f"## {last_q}")
             title = hit["title"] or hit["url"]
             print(f"{i}. {title}")
             print(f"   {hit['url']}")

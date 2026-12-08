@@ -9,17 +9,37 @@ Amazon Bedrock (and some proxies) reject Claude's native **WebSearch** tool
 (*"Bedrock does not support the web_search tool"*). That is infrastructure, not
 a reason to ask the PM for URLs or to invent links from training memory.
 
-**Always discover URLs with the client-side script first:**
+**For a question that needs depth** (several sources, vendor documentation, dated facts), run `python3 scripts/alt_model.py search "<full question>"` first. It runs on the newest high-tier OpenAI model with its own web search and fetch, and writes nothing to the PM's browser. Exit 2 means use the paths below. Nothing reroutes native WebSearch.
+
+**Always discover URLs with the client-side script first (batch queries in one call with `-q`):**
 
 ```bash
-python3 scripts/web_search.py --json --max 8 "YOUR QUERY"
+python3 scripts/web_search.py --json --max 6 \
+  -q "<platform> community <topic> why OR workaround" \
+  -q "reddit <topic> drop off OR not working" \
+  -q "<topic> usability research benchmark reasons" \
+  -q "<product> <topic> help OR docs"
 ```
 
 The script tries DuckDuckGo → **Startpage** → Bing, then optional Serper/Brave
-API keys. Prefer specific queries (product + "help" / "support" / "docs") over
-bare category nouns — still no API key required for usable hits. Native
-`WebSearch` is optional if it works in-session — never stop after a Bedrock
-failure; fall through to `web_search.py` immediately.
+API keys, running `-q` queries in parallel and deduplicating URLs. Match query
+shape to the axis instead of running vendor-doc queries for everything:
+
+- **Problems & Users:** target community forums (`"<platform> community"`,
+  `reddit`, support forums, review sites) plus failure/workaround phrasing
+  (`"why"`, `"not showing"`, `"discrepancy"`, `"workaround"`, `"drop off"`) and
+  published UX/benchmark studies. **Vendor help/docs/marketing pages do not
+  satisfy `## Problems` or `## Users`** (except alongside forum/research sources
+  when documenting a vendor-acknowledged limitation). Output gates fail a
+  `state/web-search/*.md` file whose `Problems`/`Users` sections rely on vendor
+  docs alone.
+- **Market & Solutions:** target official product `help`, `docs`, schema, and
+  launch pages (`<product> <feature> help OR docs`). When the job is a
+  multi-vendor feature comparison rather than 4-axis topic grounding, write to
+  `state/competitive/` via `competitive-capture-agent`, not `state/web-search/`.
+
+Native `WebSearch` is optional if it works in-session — never stop after a
+Bedrock failure; fall through to `web_search.py` immediately.
 
 ## Access path (order)
 
@@ -85,13 +105,32 @@ these four axes unless the PM scoped to fewer:
 
 | Axis | What to look for |
 |---|---|
-| **Problems** | How the pain is described publicly; adjacent jobs; known failure modes |
+| **Problems** | How the pain is described publicly in forums, support threads, and UX research; adjacent jobs; known failure modes and workarounds (never vendor-doc filler) |
 | **Market / category** | Category framing, substitutes, pricing/packaging norms |
-| **Users** | Who hits the problem (roles/segments in public sources — never invent named customers) |
-| **Solutions** | How others solve it (docs, launches, open patterns) — stress-test concepts, don't copy |
+| **Users** | Who hits the problem in public community threads, forums, and studies (roles, segments, volume bands — never invented personas and never vendor help-doc blurbs alone) |
+| **Solutions** | How others solve it (docs, launches, open patterns, plus user workarounds) — stress-test concepts, don't copy |
 
 Reuse a same-day capture for the same slug when queries would not change;
 otherwise write a new dated file.
+
+## Standard worker dispatch (Step 1.5 / Step 0.5)
+
+When `explore-brief` or `prd-package` delegates external grounding to a cheaper
+reader (`session-reader` or a Sonnet/Haiku worker) instead of running inline,
+paste this brief rather than improvising a competitor-docs prompt:
+
+> Follow `.claude/workflows/_web-search.md` in full. Run batched URL discovery
+> (`python3 scripts/web_search.py --json --max 6 -q ...`) across all four axes
+> in scope for `<topic>`: (1) **Problems** and (2) **Users** from public
+> community forums, support threads, Reddit, and published UX/benchmark
+> research (vendor help/docs pages alone fail the output gate), plus (3)
+> **Market / category** and (4) **Solutions** from official product help, docs,
+> and launch pages. Fetch high-signal URLs in full (`FETCHED` vs `SNIPPET`),
+> write `state/web-search/YYYY-MM-DD-<slug>.md` in the required heading order,
+> run `python3 scripts/output_kinds.py check state/web-search/YYYY-MM-DD-<slug>.md`,
+> and index with `scripts/analysis_index.py --root <live> append --kind web-search`.
+> Return the file path and a short digest of distinct user problems vs market
+> patterns.
 
 ## Index + fan-out
 

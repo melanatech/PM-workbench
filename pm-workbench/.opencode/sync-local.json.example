@@ -1,0 +1,18 @@
+{
+  "skip": {
+    "some-server": "why this server stays out of OpenCode"
+  },
+  "disabled": [
+    "another-server"
+  ],
+  "extra": {
+    "example-local": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "example-mcp@latest"
+      ]
+    }
+  }
+}

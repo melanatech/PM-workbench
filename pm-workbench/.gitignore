@@ -31,3 +31,7 @@ __pycache__/
 tools/clipboard-capture/SendToPMWorkbench/build/
 # reference/links.csv and roadmap/*.csv are trackable; review for company data before committing.
 .claude/kit-private-terms.txt
+
+# OpenCode config generated per machine by .opencode/sync-from-claude.py
+.opencode/opencode.jsonc
+.opencode/sync-local.json

@@ -23,9 +23,14 @@
       "human-facing-draft": "mid",
       "external-review-draft": "mid",
       "prototype-design-plan": "mid",
-      "brainstorm": "claude:sonnet"
+      "brainstorm": "claude:sonnet",
+    "web-search": "high"
     },
-    "codex_family": "sol"
+    "codex_family": "sol",
+  "web_search": {
+    "timeout_s": 300,
+    "max_parallel": 3
+  }
   },
   "clusters": {
     "capture": {

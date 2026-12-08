@@ -44,16 +44,21 @@ def turn_events(path):
                     ev = json.loads(line)
                 except ValueError:
                     continue
+                role = ev.get("type") or ev.get("role")
                 msg = ev.get("message") or {}
                 content = msg.get("content")
-                if ev.get("type") == "user" and not ev.get("isSidechain"):
+                if role == "user" and not ev.get("isSidechain"):
                     is_result = isinstance(content, list) and any(
                         isinstance(c, dict) and c.get("type") == "tool_result" for c in content)
                     typed = isinstance(content, str) or (isinstance(content, list) and any(
                         isinstance(c, dict) and c.get("type") == "text" for c in content))
                     if typed and not is_result:
-                        calls, text = [], ""
-                elif ev.get("type") == "assistant" and isinstance(content, list):
+                        joined = content if isinstance(content, str) else " ".join(
+                            c.get("text") or "" for c in content if isinstance(c, dict) and c.get("type") == "text"
+                        )
+                        if "<available_subagent_types>" not in joined or "<user_query>" in joined:
+                            calls, text = [], ""
+                elif role == "assistant" and isinstance(content, list):
                     parts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
                     if any(p.strip() for p in parts):
                         text = "\n".join(parts)
@@ -67,9 +72,9 @@ def verified(calls):
     wrote = False
     for c in calls:
         name, i = c.get("name", ""), c.get("input") or {}
-        if name == "Bash" and VERIFY.search(str(i.get("command", ""))):
+        if name in ("Bash", "Shell") and VERIFY.search(str(i.get("command", ""))):
             return True
-        if name in ("Write", "Edit"):
+        if name in ("Write", "Edit", "StrReplace", "MultiEdit"):
             wrote = True
         elif wrote and (name in READ_TOOLS or (name.startswith("mcp__") and LIVE_READS.search(name.split("__")[-1]))):
             return True

@@ -1,0 +1,13 @@
+{
+  "mcp_prefix": "mcp__<server>__",
+  "budget": 6,
+  "repos": {
+    "<dir under repos/>": {
+      "mcp_repo_id": "<owner/name in the code index, or null when it is not indexed>",
+      "index_as_of": "YYYY-MM-DD",
+      "max_index_age_days": 30,
+      "slug": "<owner/name>",
+      "paths": ["<another absolute path this repo is also read from>"]
+    }
+  }
+}

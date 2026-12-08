@@ -17,7 +17,7 @@ If this session is not on Opus, say so in one line and offer `/model opus` befor
 
 ## 1. Load
 
-- Read `reference/context/pm-brain.md` (how the PM thinks) and `reference/context/settled-facts.md` (what they settled) in full. Both hold only what the PM literally said to remember. The rule is at the top of `pm-brain.md`.
+- Read `reference/context/pm-brain.md` (how the PM thinks) in full. It holds only what the PM literally said to remember. The rule is at the top of `pm-brain.md`. `settled-facts.md` is read at review, not here.
 - Read `reference/gold-standards/README.md` and the framing and design standards it lists. If the folder does not exist yet, say so in one line and continue.
 - Read `principal-lens.md` beside this file.
 - **Catch up on the last session.** Read the PM's own turns from the most recent previous session using `scripts/transcripts.py` (`iter_user_turns`; human turns only, so compaction summaries, tool results, and system notes are skipped). Add a line to `reference/context/pm-brain.md` only when their own turn literally says to remember it (the rule is at the top of that file). A dated line, in their words. Do not infer a remember-ask from a correction, a decision, or something the agent said. Do not reconstruct an answer, a bug confirmation, or an investigation into the brain.
@@ -53,6 +53,8 @@ Separate from content, and only after the content is settled.
 ## 6. Revise
 
 In the same file. One summary message per round — what changed, not a diff narration.
+
+If the PM pushes back on framing, altitude, quality, or direction rather than asking for specific copy edits, do not write another full draft in the same loop: stop rewriting, diagnose what missed (altitude, primary vs secondary sources, or live context outside the workspace), ask 1–3 pointed framing questions, and give ready-to-paste companion-agent prompts for any live thread or shared file outside the workspace before drafting again.
 
 ## 7. Finish
 

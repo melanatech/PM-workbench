@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import claude_hook_bridge  # noqa: E402
 import render_cursor_agents  # noqa: E402
 
 ROUTERS = (
@@ -70,9 +71,13 @@ def missing_files(root: Path) -> list[str]:
             if not path.is_file():
                 missing.append(str(path.relative_to(root)))
     for path in (
+        root / "scripts" / "claude_hook_bridge.py",
+        root / ".cursor" / "hooks" / "claude_bridge.py",
         root / ".cursor" / "hooks" / "stop_gate.py",
         root / ".cursor" / "hooks" / "before_mcp.py",
+        root / ".codex" / "hooks" / "claude_bridge.py",
         root / ".codex" / "hooks" / "check_external_artifact.py",
+        root / ".opencode" / "plugins" / "claude-hooks-bridge.ts",
         root / ".github" / "copilot-instructions.md",
         root / ".cursor" / "rules" / "workbench.mdc",
     ):
@@ -93,6 +98,125 @@ def rule_problems(root: Path) -> list[str]:
         problems.append(".cursor/rules/workbench.mdc does not point at CLAUDE.md")
     if ".cursor/hooks/dispatch-block.md" not in body:
         problems.append(".cursor/rules/workbench.mdc does not name .cursor/hooks/dispatch-block.md")
+    if "state/job-card.md" not in body:
+        problems.append(".cursor/rules/workbench.mdc does not name state/job-card.md")
+    return problems
+
+
+def _extract_claude_hook_commands(settings_path: Path) -> dict[str, list[str]]:
+    if not settings_path.is_file():
+        return {}
+    try:
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            continue
+        cmds: list[str] = []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            for h in group.get("hooks") or []:
+                if isinstance(h, dict) and h.get("command"):
+                    cmds.append(str(h["command"]))
+        out[event] = cmds
+    return out
+
+
+def hook_parity_problems(root: Path) -> list[str]:
+    """Verify every Claude hook is wired and bridged across Cursor, Codex, and OpenCode."""
+    problems: list[str] = []
+    settings_path = root / ".claude" / "settings.json"
+    if not settings_path.is_file():
+        return [".claude/settings.json missing"]
+
+    by_event = _extract_claude_hook_commands(settings_path)
+    full_path = root / ".claude" / "settings.full.json"
+    if full_path.is_file():
+        full_by_event = _extract_claude_hook_commands(full_path)
+        if full_by_event != by_event:
+            problems.append(".claude/settings.full.json hooks differ from .claude/settings.json")
+
+    wired_basenames: set[str] = set()
+    for event, cmds in by_event.items():
+        for cmd in cmds:
+            wired_basenames.add(claude_hook_bridge.script_basename(cmd))
+            resolved = claude_hook_bridge.resolve_command(cmd, root)
+            tokens = [t.strip("\"'") for t in resolved.split()]
+            script_tok = next((t for t in tokens if t.endswith((".py", ".sh"))), None)
+            if script_tok and not Path(script_tok).is_file() and not (root / script_tok).is_file():
+                problems.append(f".claude/settings.json ({event}) points at missing script: {script_tok}")
+
+    hooks_dir = root / ".claude" / "hooks"
+    if hooks_dir.is_dir():
+        for py in sorted(hooks_dir.glob("*.py")):
+            if py.name.startswith("_"):
+                continue
+            if py.name not in wired_basenames:
+                problems.append(f".claude/hooks/{py.name} is not wired in .claude/settings.json")
+
+    cursor_hooks_path = root / ".cursor" / "hooks.json"
+    if not cursor_hooks_path.is_file():
+        problems.append(".cursor/hooks.json missing")
+    else:
+        try:
+            c_hooks = (json.loads(cursor_hooks_path.read_text(encoding="utf-8")).get("hooks") or {})
+        except (OSError, json.JSONDecodeError) as exc:
+            problems.append(f".cursor/hooks.json unreadable: {exc}")
+            c_hooks = {}
+        all_cursor_cmds = {
+            str(entry.get("command") or "")
+            for entries in c_hooks.values()
+            if isinstance(entries, list)
+            for entry in entries
+            if isinstance(entry, dict)
+        }
+        for ev in claude_hook_bridge.REQUIRED_CURSOR_BRIDGE_EVENTS:
+            ev_cmds = [
+                str(e.get("command") or "")
+                for e in (c_hooks.get(ev) or [])
+                if isinstance(e, dict)
+            ]
+            if not any("claude_bridge.py" in c for c in ev_cmds):
+                problems.append(f".cursor/hooks.json ({ev}) does not wire .cursor/hooks/claude_bridge.py")
+        for (_, claude_script), replacement in claude_hook_bridge.SUPERSEDED_IN_CURSOR.items():
+            if not any(replacement in c for c in all_cursor_cmds):
+                problems.append(
+                    f"SUPERSEDED_IN_CURSOR skips {claude_script}, but replacement {replacement} is missing from .cursor/hooks.json"
+                )
+
+    codex_candidates = [p for p in (root / ".codex" / "hooks.json", root / ".codex" / "hooks.json.example") if p.is_file()]
+    if not codex_candidates:
+        problems.append(".codex/hooks.json (or .codex/hooks.json.example) missing")
+    for codex_path in codex_candidates:
+        rel_name = str(codex_path.relative_to(root))
+        try:
+            cx_hooks = (json.loads(codex_path.read_text(encoding="utf-8")).get("hooks") or {})
+        except (OSError, json.JSONDecodeError) as exc:
+            problems.append(f"{rel_name} unreadable: {exc}")
+            continue
+        for ev in claude_hook_bridge.REQUIRED_CODEX_BRIDGE_EVENTS:
+            ev_cmds = [
+                str(h.get("command") or "")
+                for group in (cx_hooks.get(ev) or [])
+                if isinstance(group, dict)
+                for h in (group.get("hooks") or [])
+                if isinstance(h, dict)
+            ]
+            if not any("claude_bridge.py" in c for c in ev_cmds):
+                problems.append(f"{rel_name} ({ev}) does not wire .codex/hooks/claude_bridge.py")
+
+    opencode_plugin = root / ".opencode" / "plugins" / "claude-hooks-bridge.ts"
+    if opencode_plugin.is_file():
+        text = opencode_plugin.read_text(encoding="utf-8", errors="replace")
+        if "settings.json" not in text:
+            problems.append(".opencode/plugins/claude-hooks-bridge.ts does not read .claude/settings.json")
+
     return problems
 
 
@@ -152,6 +276,7 @@ def main(argv: list[str]) -> int:
     files = missing_files(root)
     failures += [f"missing {f}" for f in files]
     failures += rule_problems(root)
+    failures += hook_parity_problems(root)
     missing_agents, model_problems = agent_report(root)
     for editor, names in missing_agents.items():
         failures += [f"{editor} agent missing: {n}" for n in names]

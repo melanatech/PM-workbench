@@ -13,7 +13,11 @@ def root():
 
 def rel(path):
     try:
-        return os.path.relpath(path, root()).replace(os.sep, '/')
+        r = root()
+        direct = os.path.relpath(os.path.abspath(path), os.path.abspath(r)).replace(os.sep, '/')
+        if not direct.startswith('..'):
+            return direct
+        return os.path.relpath(os.path.realpath(path), os.path.realpath(r)).replace(os.sep, '/')
     except Exception:
         return path
 

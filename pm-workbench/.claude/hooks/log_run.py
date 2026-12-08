@@ -8,7 +8,7 @@ user message, and records the /command it started with. Plain-language turns
 that routed to a command are logged as 'chat' unless the transcript shows a
 Skill invocation.
 """
-import sys, os, json, csv, datetime
+import sys, os, json, csv, datetime, re
 sys.path.insert(0, os.path.dirname(__file__))
 from _common import payload, root, warn
 
@@ -30,7 +30,7 @@ try:
             try: ev = json.loads(line)
             except Exception: continue
             msg = ev.get('message') or {}
-            role = msg.get('role') or ev.get('type')
+            role = msg.get('role') or ev.get('type') or ev.get('role')
             content = msg.get('content')
             if isinstance(content, list):
                 texts = [c.get('text', '') for c in content if isinstance(c, dict) and c.get('type') == 'text']
@@ -38,6 +38,10 @@ try:
                 text = "\n".join(texts)
             else:
                 text, skills = (content or ''), []
+            if role == 'user':
+                uq = re.search(r'<user_query>\s*(.*?)\s*</user_query>', text, re.S)
+                if uq:
+                    text = uq.group(1)
             if role == 'user' and text.strip() and not text.startswith('<'):
                 cmd = None; blocked = False; first_arg = ''; runner_workflow = None
                 last_user_ts = ev.get('timestamp')

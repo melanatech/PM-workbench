@@ -80,6 +80,24 @@ class ClaudeOutputGates(unittest.TestCase):
         self.assertEqual(self.write("outputs/daily/2026-01-05-notes.md", "Widget launched.\n").returncode, 0)
         self.assertEqual(self.stop(), {})
 
+    def test_web_search_capture_rejects_vendor_docs_only_and_accepts_forums(self):
+        (self.root / "state" / "web-search").mkdir(parents=True)
+        bad = self.write(
+            "state/web-search/2026-01-05-topic.md",
+            "# Topic — 2026-01-05\n## Queries run\n- q\n"
+            "## Problems\n- https://docs.stripe.com/payments/acceptance\n"
+            "## Users\n- https://help.shopify.com/en/manual/reports\n",
+        )
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("vendor documentation", bad.stderr)
+        good = self.write(
+            "state/web-search/2026-01-05-topic.md",
+            "# Topic — 2026-01-05\n## Queries run\n- q\n"
+            "## Problems\n- https://community.shopify.com/t/example/123 (FETCHED)\n"
+            "## Users\n- Store owners in https://www.reddit.com/r/ecommerce/comments/abc/x/ (FETCHED)\n",
+        )
+        self.assertEqual(good.returncode, 0, good.stderr)
+
     def test_every_profile_wires_writes_tasks_and_stop(self):
         for name in PROFILES:
             hooks = json.loads((KIT / ".claude" / name).read_text(encoding="utf-8"))["hooks"]

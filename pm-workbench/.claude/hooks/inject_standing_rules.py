@@ -21,14 +21,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 from _common import payload, root  # noqa: E402
 
 PM_BRAIN = "reference/context/pm-brain.md"
-SETTLED_FACTS = "reference/context/settled-facts.md"
-STANDING_FILES = (PM_BRAIN, SETTLED_FACTS)
+# settled-facts is read at review (draft-reviewer, final-reviewer), not at dispatch.
+STANDING_FILES = (PM_BRAIN,)
 MARKER = "[STANDING RULES"
 MAX_RULES_CHARS = 12000
 
 
 def read_rules(workspace: Path) -> tuple[str, str]:
-    """How the PM thinks (pm-brain) plus the product facts and decisions they settled."""
+    """How the PM thinks (pm-brain)."""
     parts = []
     for name in STANDING_FILES:
         try:
@@ -82,7 +82,7 @@ def main() -> None:
             "subagent_type": tool_input.get("subagent_type") or "",
             "description": str(tool_input.get("description") or "")[:80],
         }
-        if MARKER in prompt:
+        if MARKER in prompt or "[WORKBENCH DISPATCH BLOCK" in prompt:
             log(workspace, {**meta, "decision": "already present"})
             sys.exit(0)
         text, version = read_rules(workspace)

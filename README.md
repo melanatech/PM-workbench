@@ -126,14 +126,14 @@ Continue with [START HERE](pm-workbench/START%20HERE.md) and
 
 ## Commands at a glance
 
-The toolkit has eight commands. Six are routers over 32 workflows: you give each one a workflow name, or just describe the job and it picks.
+The toolkit has eight commands. Six are routers over 33 workflows: you give each one a workflow name, or just describe the job and it picks.
 
 | Command | Workflows |
 | --- | --- |
 | `/capture` | `meeting-closeout`, `process-inbox` |
 | `/brief` | `daily-brief`, `return-brief`, `meeting-prep`, `get-started`, `context-setup` |
 | `/sync` | `jira-reconcile`, `ripple-check`, `context-reconcile`, `roadmap-update`, `rotate-registers` |
-| `/discover` | `discovery`, `research-plan`, `research-package`, `competitive-scan`, `learn-product-flow`, `code-dive`, `explore-brief` |
+| `/discover` | `discovery`, `research-plan`, `research-package`, `competitive-scan`, `learn-product-flow`, `code-dive`, `api-spike`, `explore-brief` |
 | `/build` | `prd-package`, `prototype-build`, `prd-prototype-sync`, `experiment-package`, `experiment-analyze`, `launch-package` |
 | `/report` | `weekly-update`, `okr-refresh`, `strategy-refresh`, `roadmap-build`, `workbench-health`, `monthly-review`, `ship-signal` |
 

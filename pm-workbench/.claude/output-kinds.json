@@ -3,7 +3,8 @@
   "roots": [
     "outputs/",
     "drafts/",
-    "roadmap/"
+    "roadmap/",
+    "state/web-search/"
   ],
   "checks": {
     "review": "draft-reviewer: does what the PM asked, everywhere it applies; nothing unasked; template guidance; reads easily for its reader",
@@ -16,7 +17,8 @@
     "labels": "no workspace labels: register ids, workspace paths, [NEEDS INPUT], provenance tags",
     "ownership": "comment on another owner's item; never rewrite their text",
     "approval": "posting or sending needs the PM's explicit yes",
-    "result_real": "a saved query result is not an error, a log line, or all zeros"
+    "result_real": "a saved query result is not an error, a log line, or all zeros",
+    "web_search_axes": "a state/web-search/*.md capture has required headings and grounds Problems/Users in forums, community threads, or public research rather than vendor docs alone"
   },
   "kinds": [
     {
@@ -93,6 +95,19 @@
       },
       "checks": {
         "result_real": true
+      }
+    },
+    {
+      "id": "web_search_capture",
+      "label": "Web search grounding capture",
+      "reader": "the PM and brief/PRD workflows",
+      "match": {
+        "paths": [
+          "state/web-search/*.md"
+        ]
+      },
+      "checks": {
+        "web_search_axes": true
       }
     },
     {

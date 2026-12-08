@@ -17,6 +17,11 @@
 #   scripts/rasterize_pdf.sh <path.pdf>   → <stem>.pages/page-NN.png
 # process-inbox and internal-docs-reader Read those PNGs with vision.
 # Legacy .xls (BIFF) and password-protected workbooks: re-export as .csv/.xlsx/.pdf.
+# Rights-protected .xlsx/.xlsm (sensitivity label, EncryptedPackage): routed to
+#   scripts/open_protected_office.py, which opens the file read-only in the PM's signed-in
+#   Excel for Mac and writes formulas, values, fills and hidden state under
+#   state/protected-office/ (override with PROTECTED_EXTRACT_DIR). Needs Excel running and
+#   signed in; large workbooks take minutes.
 #
 # Exit codes:
 #   0 success (path printed)
@@ -113,10 +118,50 @@ extract_html() {
   return 0
 }
 
+extract_protected_xlsx() {
+  # Extracts stay under state/ (gitignored): they are commercial data.
+  local outdir="${PROTECTED_EXTRACT_DIR:-$SCRIPT_DIR/../state/protected-office}"
+  mkdir -p "$outdir"
+  set +e
+  dest="$(python3 "$SCRIPT_DIR/open_protected_office.py" "$abs" --out "$outdir" 2>/tmp/pmwb-extract-err.$$ | tail -1)"
+  code=${PIPESTATUS[0]}
+  set -e
+  if [[ "$code" -ne 0 ]]; then
+    cat /tmp/pmwb-extract-err.$$ >&2 || true
+    rm -f /tmp/pmwb-extract-err.$$
+    if [[ "$code" -eq 3 ]]; then return 3; fi
+    return 2
+  fi
+  rm -f /tmp/pmwb-extract-err.$$
+  python3 -c '
+import csv, sys
+from pathlib import Path
+d, out = Path(sys.argv[1]), Path(sys.argv[2])
+csv.field_size_limit(10**9)
+cur, lines = None, []
+with open(d / "cells.csv", newline="") as f:
+    for r in csv.DictReader(f):
+        if r["sheet"] != cur:
+            cur = r["sheet"]
+            lines += ["", "### Sheet: " + cur]
+        lines.append(r["address"] + "\t" + r["formula"] + "\t" + r["value"])
+out.write_text("\n".join(lines).lstrip("\n") + "\n", encoding="utf-8")
+' "$dest" "$out"
+  echo "Protected workbook exported through Excel; fills, hidden rows/columns, names and a manifest are in $dest" >&2
+  echo "$out"
+  return 0
+}
+
 extract_xlsx() {
   if ! command -v python3 >/dev/null 2>&1; then
     echo "python3 required for .$ext extract. Re-export as .csv/.pdf or paste." >&2
     return 2
+  fi
+  # Rights-protected workbook (OLE + EncryptedPackage): open it in the PM's signed-in
+  # Excel instead of rejecting it.
+  if python3 "$SCRIPT_DIR/open_protected_office.py" "$abs" --detect-only >/dev/null 2>&1; then
+    extract_protected_xlsx
+    return $?
   fi
   set +e
   # With set -u, an empty array expands unbound — expand only when set.

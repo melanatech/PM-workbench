@@ -523,5 +523,166 @@ class CliTests(SpikeCase):
         self.assertIn("Not proven:", text)
 
 
+def variant_contract(documented=True):
+    src = {"kind": "documented", "ref": "repos/svc@abc:routes/data.ts"} if documented else {"kind": "assumed", "ref": ""}
+    rows = lambda props: {"type": "object", "required": ["data"], "properties": {
+        "data": {"type": "array", "items": {"type": "object", "properties": props}}}}
+    return {"api": "data", "base_url_sandbox": "", "auth": {"kind": "none", "source": src}, "endpoints": [{
+        "id": "run", "method": "POST", "path": "/data", "critical": True, "source": src,
+        "request": {"schema": {"type": "object", "required": ["q"]}},
+        "response": {"status": 200, "source": src, "variants": [
+            {"id": "by-status", "when": {"q.sheet": "orders", "q.dims": ["status"]},
+             "schema": rows({"status": {"type": "string"}, "count": {"type": "integer"}}),
+             "example": {"data": [{"status": "OPEN", "count": 2}]}},
+            {"id": "by-day", "when": {"q.sheet": "orders", "q.dims": ["day"]},
+             "schema": rows({"day": {"type": "string"}, "total": {"type": "integer"}}),
+             "example": {"data": [{"day": "2026-01-01", "total": 5}]}}]},
+        "errors": []}]}
+
+
+def variant_steps(*ids):
+    bodies = {"by-status": {"q": {"sheet": "orders", "dims": ["status", "x"]}},
+              "by-day": {"q": {"sheet": "orders", "dims": ["day"]}}}
+    return {"scenarios": [{"name": i, "steps": [{"endpoint": "run", "body": bodies[i], "expect_variant": i,
+                                                  "expect_fields": ["data"]}]} for i in ids]}
+
+
+class WeakSchemaTests(unittest.TestCase):
+    def test_nested_open_rows_make_the_schema_weak(self):
+        rows_open = {"type": "object", "required": ["data"], "properties": {"data": {"type": "array", "items": {"type": "object"}}}}
+        self.assertTrue(sp.weak_schema(rows_open))
+        rows_real = {"type": "object", "required": ["data"], "properties": {"data": {
+            "type": "array", "items": {"type": "object", "properties": {"n": {"type": "integer"}}}}}}
+        self.assertFalse(sp.weak_schema(rows_real))
+
+    def test_an_optional_open_property_does_not_make_it_weak(self):
+        schema = {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}, "extra": {"type": "object"}}}
+        self.assertFalse(sp.weak_schema(schema))
+
+
+class VariantTests(SpikeCase):
+    def test_the_stub_answers_the_variant_the_request_matches(self):
+        c = variant_contract()
+        server = sp.start_stub(c)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        def post(body):
+            req = urllib.request.Request("http://127.0.0.1:%d/data" % server.server_address[1],
+                                         data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        self.assertEqual(post({"q": {"sheet": "orders", "dims": ["status"]}})[1]["data"][0]["status"], "OPEN")
+        self.assertEqual(post({"q": {"sheet": "orders", "dims": ["day"]}})[1]["data"][0]["day"], "2026-01-01")
+        status, body = post({"q": {"sheet": "orders", "dims": ["other"]}})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "stub_no_matching_variant")
+
+    def test_every_variant_exercised_and_documented_reaches_level_2(self):
+        self.write(variant_contract(), variant_steps("by-status", "by-day"))
+        ev = sp.run_verify(self.dir)
+        self.assertEqual(ev["endpoints_failed"], [])
+        self.assertEqual(ev["variants_passed"], ["run/by-day", "run/by-status"])
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 2)
+
+    def test_an_unexercised_variant_holds_the_endpoint_at_documented(self):
+        self.write(variant_contract(), variant_steps("by-status"))
+        sp.run_verify(self.dir)
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 1)
+        self.assertIn("by-day", " ".join(v["endpoints"][0]["notes"]))
+
+    def test_a_step_expecting_the_wrong_variant_fails(self):
+        steps = variant_steps("by-status")
+        steps["scenarios"][0]["steps"][0]["expect_variant"] = "by-day"
+        self.write(variant_contract(), steps)
+        ev = sp.run_verify(self.dir)
+        self.assertIn("run", ev["endpoints_failed"])
+        self.assertIn("expected variant by-day", ev["results"][0]["detail"])
+
+    def test_one_assumed_variant_holds_the_whole_endpoint_down(self):
+        c = variant_contract()
+        c["endpoints"][0]["response"]["variants"][1]["source"] = {"kind": "assumed", "ref": ""}
+        self.write(c, variant_steps("by-status", "by-day"))
+        sp.run_verify(self.dir)
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 1)
+
+    def test_a_variant_with_open_rows_cannot_reach_level_2(self):
+        c = variant_contract()
+        c["endpoints"][0]["response"]["variants"][0]["schema"] = {"type": "object", "required": ["data"],
+            "properties": {"data": {"type": "array", "items": {"type": "object"}}}}
+        self.write(c, variant_steps("by-status", "by-day"))
+        sp.run_verify(self.dir)
+        self.assertEqual(sp.build_verdict(self.dir)["level"], 1)
+
+    def test_contract_problems_catch_a_variant_with_no_when_or_a_duplicate_id(self):
+        c = variant_contract()
+        c["endpoints"][0]["response"]["variants"][0]["when"] = {}
+        c["endpoints"][0]["response"]["variants"][1]["id"] = "by-status"
+        problems = sp.self_check(c)
+        self.assertTrue(any("no `when`" in p for p in problems))
+        self.assertTrue(any("duplicate variant id" in p for p in problems))
+
+    def test_list_values_in_when_mean_contains_all(self):
+        self.assertTrue(sp.variant_matches({"a.b": ["x", "y"]}, {"a": {"b": ["y", "x", "z"]}}))
+        self.assertFalse(sp.variant_matches({"a.b": ["x", "q"]}, {"a": {"b": ["x"]}}))
+        self.assertFalse(sp.variant_matches({"a.b": 1}, {"a": {}}))
+
+
+class NeedsTests(SpikeCase):
+    def contract_with_needs(self, needs):
+        c = make_contract()
+        c["needs"] = needs
+        return c
+
+    def test_an_unmet_need_is_a_gap_the_verdict_leads_with(self):
+        c = self.contract_with_needs([
+            {"id": "n1", "for": "flow", "text": "the order", "met_by": "get-order"},
+            {"id": "n2", "for": "flow", "text": "who did it", "met_by": None, "gap": "no such member"}])
+        self.write(c)
+        sp.run_verify(self.dir)
+        v = sp.build_verdict(self.dir)
+        self.assertEqual(v["level"], 2)
+        self.assertEqual(v["unmet_needs"], 1)
+        self.assertIn("1 of 2 have none", v["words"])
+        text = sp.render_verdict(v)
+        self.assertIn("(1 of 2 needs have no data source)", text.splitlines()[0])
+        self.assertIn("no such member", text)
+
+    def test_a_need_takes_the_level_of_what_serves_it(self):
+        c = self.contract_with_needs([{"id": "n1", "for": "f", "text": "t", "met_by": ["get-order"]}])
+        self.write(c)
+        self.assertEqual(sp.build_verdict(self.dir)["needs"][0]["level"], 1)
+        sp.run_verify(self.dir)
+        self.assertEqual(sp.build_verdict(self.dir)["needs"][0]["level"], 2)
+
+    def test_a_need_served_by_an_unexercised_variant_stays_at_documented(self):
+        c = variant_contract()
+        c["needs"] = [{"id": "n1", "for": "f", "text": "t", "met_by": "run/by-day"}]
+        self.write(c, variant_steps("by-status"))
+        sp.run_verify(self.dir)
+        self.assertEqual(sp.build_verdict(self.dir)["needs"][0]["level"], 1)
+
+    def test_contract_problems_catch_bad_needs(self):
+        c = self.contract_with_needs([
+            {"id": "a", "text": "t", "met_by": "nope"},
+            {"id": "a", "text": "", "met_by": None, "gap": "x"},
+            {"id": "b", "text": "t", "met_by": None}])
+        problems = " | ".join(sp.self_check(c))
+        self.assertIn("not an endpoint or variant", problems)
+        self.assertIn("duplicate id", problems)
+        self.assertIn("no text", problems)
+        self.assertIn("no source and no stated gap", problems)
+
+    def test_a_contract_with_no_needs_renders_as_before(self):
+        self.write(make_contract())
+        sp.run_verify(self.dir)
+        text = sp.render_verdict(sp.build_verdict(self.dir))
+        self.assertNotIn("needs have no data source", text)
+        self.assertNotIn("| Need |", text)
+
+
 if __name__ == "__main__":
     unittest.main()

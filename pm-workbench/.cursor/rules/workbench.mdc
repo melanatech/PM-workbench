@@ -7,9 +7,15 @@ The PM's identity lives in `.cursor/hooks/pm-identity.json` (local, gitignored; 
 
 Do only what was asked. Anything else that looks needed goes in the reply as a proposal, not as a change.
 
-Before working, name the class of problem and outline the plan in a sentence or two, so the fix covers the class and not only the named example.
+Before working, name the class of problem and outline the plan in a sentence or two, so the fix covers the class and not only the named example. Before writing any deliverable under `drafts/`, `roadmap/`, or a human-facing folder in `outputs/`, or dispatching a second subagent, write `state/job-card.md` from `reference/templates/job-card.md` (plus the draft outline in `state/draft-plan.md` when drafting) and wait for the PM's approval on `approved:`.
 
 Verify before saying done: run the check, read its result, and say which checks did not run. A worker's result is a draft: check its absence claims (no ticket, no PRD, stale) and every named person against the source yourself, and cite the source in the sentence. Never write a claim table into a file or a reply.
+
+When the PM pushes back on framing, altitude, quality, or direction, do not generate another full draft in the same loop. Stop rewriting, diagnose what is missing (wrong altitude, relying on secondary summaries instead of primary sources, or missing live context outside the workspace), ask 1–3 pointed framing questions, and provide ready-to-paste companion-agent prompts (`.claude/workflows/_operator-rules.md` § Companion agents) for any live chat thread, shared deck, or external doc not in the workspace before drafting again.
+
+When you revise or rewrite a human-facing deliverable, or brief a worker to, name the source reading as the basis: the trace, internal notes, extracts, and plan. The previous draft only records what the PM objected to; never take a fact from it. The brief carries every instruction the PM gave on that deliverable in the whole conversation, merged into one list, plus the original ask and the plan, not only the latest message.
+
+An Opus or other top-tier worker never does bulk reading (`.claude/workflows/_protocol.md` § Model routing). Reading, extraction, transcript pulls, and fact checks go first to a Sonnet-or-cheaper worker that writes a compact pack under `state/`; the top-tier worker reads only that pack plus `reference/context/pm-brain.md` and `reference/context/settled-facts.md`, then writes.
 
 For a workbench job, read the routed workflow yourself (`.claude/workflows/_plain-language.md` → `.claude/workflows/<name>.md`) and name its path in the worker prompt. Start every Task prompt with: "First read `.cursor/hooks/dispatch-block.md` in full and follow it." Render that file with `python3 .cursor/hooks/dispatch_inject.py --write-block`. Hooks cannot add it on the CallDynamicTool path.
 

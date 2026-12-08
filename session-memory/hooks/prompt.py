@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit hook: stale-session guard, related-work detector, reading reminder, reading-tally reset.
+"""UserPromptSubmit / beforeSubmitPrompt hook: stale-session guard, related-work detector, reading reminder, tally reset.
 
 One script so two hooks never race on the same prompt. The stale-session guard saves a "Where it stands"
 snapshot and exits 2, so the prompt is not sent and the chat is not re-read at full price. `!force` at the
@@ -45,7 +45,7 @@ def stale_notice(payload, rows, prompt):
     if prompt.lstrip().startswith("!force"):
         c.log_event(payload, "guard-override")
         return None
-    stamp, tokens = c.last_usage(rows)
+    stamp, tokens = c.last_usage(rows, payload=payload)
     when = c.parse_ts(stamp)
     if not when:
         return None
@@ -135,6 +135,9 @@ def main():
     reset_tally(payload)
     rows = c.transcript_entries(payload.get("transcript_path"))
     parts = [REMINDER]
+    restored = c.consume_restore_text(payload, rows=rows)
+    if restored:
+        parts.insert(0, restored)
     nudge = once_nudge()
     if nudge:
         parts.insert(0, nudge)
@@ -146,9 +149,12 @@ def main():
     elif not first:
         notice = stale_notice(payload, rows, prompt)
         if notice:
-            sys.stderr.write(notice + "\n\nPrompt held:\n" + prompt[:500] + "\n")
+            full_msg = notice + "\n\nPrompt held:\n" + prompt[:500]
+            if c.is_cursor(payload):
+                print(json.dumps({"continue": False, "user_message": full_msg}, ensure_ascii=False))
+            sys.stderr.write(full_msg + "\n")
             return 2
-    c.emit_context("UserPromptSubmit", "\n\n".join(parts))
+    c.emit_context("UserPromptSubmit", "\n\n".join(parts), payload=payload)
     return 0
 
 

@@ -23,8 +23,22 @@ sys.path.insert(0, os.path.dirname(__file__))
 from _common import block, payload, root  # noqa: E402
 
 TIERS = ("haiku", "sonnet", "opus")
-HOW = ("Set `model:` on the Agent call: `haiku` for reading, extracting, formatting, bulk writing; "
-       "`sonnet` for judgment and drafting. Opus is only for prd-package, strategy-refresh, "
+CURSOR_TIER_MAP = (
+    ("luna", "haiku"),
+    ("astra", "opus"),
+    ("terra", "sonnet"),
+    ("sol", "sonnet"),
+    ("argon", "sonnet"),
+    ("carbon", "sonnet"),
+    ("codex", "sonnet"),
+    ("wonder", "sonnet"),
+)
+BUILTIN_CHEAP_AGENTS = {
+    "explore", "claude-code-guide", "cursor-guide", "statusline-setup",
+    "session-context", "fullstory:session-context", "ci-investigator",
+}
+HOW = ("Set `model:` on the Agent/Task call: `haiku` (or `luna`) for reading, extracting, formatting, bulk writing; "
+       "`sonnet` (or `terra`/`sol`) for judgment and drafting. Opus is only for prd-package, strategy-refresh, "
        "experiment-package, a Deep run the PM approved, or a PM-granted exception in state/model-exceptions.json.")
 OPUS_ESTIMATE = ("To use Opus here: tell the PM what the agent will do and this estimate, then wait for a yes. "
                  "Estimate: at list price Opus costs about 2x Sonnet and about 40x Haiku per token, and a long agent "
@@ -40,15 +54,21 @@ def tier(model):
     for t in TIERS:
         if t in m:
             return t
+    for token, mapped in CURSOR_TIER_MAP:
+        if token in m:
+            return mapped
     return ""
 
 
 def agent_model(base, name):
     """Model pinned in the agent's file: project agents first, then the user's own ~/.claude/agents."""
+    if (name or "").lower() in BUILTIN_CHEAP_AGENTS:
+        return "haiku"
+    slug = (name or "").split(":")[-1]
     home = Path(os.environ.get("HOME") or os.path.expanduser("~"))
-    for folder in (base / ".claude" / "agents", home / ".claude" / "agents"):
+    for folder in (base / ".claude" / "agents", base / ".cursor" / "agents", home / ".claude" / "agents", home / ".cursor" / "agents"):
         try:
-            head = (folder / f"{name}.md").read_text(encoding="utf-8").split("---")[1]
+            head = (folder / f"{slug}.md").read_text(encoding="utf-8").split("---")[1]
         except (OSError, IndexError):
             continue
         found = re.search(r"^model:\s*(\S+)", head, re.M)

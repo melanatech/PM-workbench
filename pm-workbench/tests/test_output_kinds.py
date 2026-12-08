@@ -102,5 +102,73 @@ class Results(unittest.TestCase):
         self.assertEqual(len(ok.cited_bad_results(self.dir, ledger)), 1)
 
 
+class WebSearchCaptures(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / ".claude").mkdir()
+        shutil.copy(WORKBENCH / ".claude" / "output-kinds.json", self.root / ".claude" / "output-kinds.json")
+        (self.root / "state" / "web-search").mkdir(parents=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def check(self, text: str) -> list[str]:
+        path = self.root / "state" / "web-search" / "2026-01-05-topic.md"
+        path.write_text(text, encoding="utf-8")
+        return ok.web_search_problems(path)
+
+    def test_classified_as_web_search_capture(self):
+        kind = ok.classify(self.root, "state/web-search/2026-01-05-topic.md", head="# Topic")
+        self.assertEqual(kind.id, "web_search_capture")
+        self.assertTrue(kind.has("web_search_axes"))
+
+    def test_vendor_docs_only_fails_problems_and_users(self):
+        bad = (
+            "# Topic — 2026-01-05\n"
+            "## Queries run\n- Vendor docs query\n"
+            "## Problems\n- Docs say declines are generic (https://docs.stripe.com/payments/acceptance, FETCHED).\n"
+            "## Users\n- Merchants reading reports (https://help.shopify.com/en/manual/reports, FETCHED).\n"
+            "## Solutions\n- Funnel page (https://docs.stripe.com/payments/checkout, FETCHED).\n"
+        )
+        problems = self.check(bad)
+        self.assertTrue(any("only vendor documentation" in p for p in problems), problems)
+
+    def test_headline_benchmark_without_forums_or_with_vendor_users_fails(self):
+        thin = (
+            "# Topic — 2026-01-05\n"
+            "## Queries run\n- Benchmark query\n"
+            "## Problems\n- 70% average rate (https://baymard.com/blog/cart-abandonment-rate).\n"
+            "## Users\n- Store owners (https://help.shopify.com/en/manual/promoting-marketing/abandoned-checkouts).\n"
+        )
+        problems = self.check(thin)
+        self.assertTrue(any("no community, forum" in p for p in problems), problems)
+        self.assertTrue(any("Users axis relies only on vendor" in p for p in problems), problems)
+
+    def test_forum_and_research_sources_pass(self):
+        good = (
+            "# Topic — 2026-01-05\n"
+            "## Queries run\n- Community thread query\n"
+            "## Problems\n"
+            "- High drop-off with no visible reason (https://community.shopify.com/t/drop-off/12345, FETCHED).\n"
+            "- Benchmark breakdown (https://baymard.com/blog/cart-abandonment-rate, FETCHED).\n"
+            "## Users\n- Early-stage owners in the fetched forum threads above.\n"
+            "## Solutions\n- Official report (https://docs.stripe.com/payments/checkout, FETCHED).\n"
+        )
+        self.assertEqual(self.check(good), [])
+
+    def test_scoped_out_or_blocked_stub_passes(self):
+        scoped = (
+            "# Topic — 2026-01-05\n"
+            "## Queries run\n- Solutions query\n"
+            "## Problems\n- Out of scope for this solutions-only supplement.\n"
+            "## Users\n- Out of scope for this solutions-only supplement.\n"
+            "## Solutions\n- Official docs (https://docs.stripe.com/payments/checkout, FETCHED).\n"
+        )
+        self.assertEqual(self.check(scoped), [])
+        blocked = "Status: BLOCKED\n\nweb_search.py exited 2 (network unavailable).\n"
+        self.assertEqual(self.check(blocked), [])
+
+
 if __name__ == "__main__":
     unittest.main()

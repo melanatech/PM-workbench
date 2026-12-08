@@ -1,39 +1,45 @@
 {
   "hooks": {
-    "PreToolUse": [
+    "SessionStart": [
       {
-        "matcher": "Write|Edit",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .codex/hooks/validate_register_write.py"
-          },
+            "command": "python3 .codex/hooks/claude_bridge.py",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
           {
             "type": "command",
-            "command": "python3 .codex/hooks/require_guardrails_auth_for_prototypes.py"
-          },
+            "command": "python3 .codex/hooks/claude_bridge.py",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
           {
             "type": "command",
-            "command": "python3 .codex/hooks/check_voice.py"
+            "command": "python3 .codex/hooks/claude_bridge.py",
+            "timeout": 180
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Write|Edit",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .codex/hooks/check_external_artifact.py"
-          },
-          {
-            "type": "command",
-            "command": "python3 .codex/hooks/check_output_provenance.py"
-          },
-          {
-            "type": "command",
-            "command": "python3 .codex/hooks/check_kit_generic.py"
+            "command": "python3 .codex/hooks/claude_bridge.py",
+            "timeout": 180
           }
         ]
       }
@@ -43,7 +49,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .codex/hooks/check_reply_links.py"
+            "command": "python3 .codex/hooks/claude_bridge.py",
+            "timeout": 180
           }
         ]
       }

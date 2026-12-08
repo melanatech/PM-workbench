@@ -667,7 +667,7 @@ def gate_scope(root: Path, rel: str, config: dict[str, Any] | None = None) -> di
     suffix = Path(rel).suffix.lower()
     scope: dict[str, Any] = {"kind": None, "warn": "", "design": False, "numbers": "off",
                              "claims": "off", "review": False, "rules": False,
-                             "labels": False, "result": False}
+                             "labels": False, "result": False, "web_search": False}
     module = output_kinds(root)
     if module is not None:
         kind = module.classify(root, rel)
@@ -684,6 +684,7 @@ def gate_scope(root: Path, rel: str, config: dict[str, Any] | None = None) -> di
             rules=kind.has("product_rules") and suffix in _TEXT_SUFFIXES,
             labels=kind.has("labels") and suffix in _TEXT_SUFFIXES,
             result=kind.has("result_real"),
+            web_search=kind.has("web_search_axes") and suffix == ".md",
         )
     else:
         shared = is_shared_artifact(rel, config)
@@ -705,7 +706,8 @@ def gate_scope(root: Path, rel: str, config: dict[str, Any] | None = None) -> di
 
 def gated(scope: dict[str, Any]) -> bool:
     return bool(scope["design"] or scope["numbers"] != "off" or scope["claims"] != "off"
-                or scope["review"] or scope["rules"] or scope["labels"] or scope["result"])
+                or scope["review"] or scope["rules"] or scope["labels"] or scope["result"]
+                or scope.get("web_search"))
 
 
 def run_rules_check(root: Path, artifact: Path) -> tuple[str, str]:
@@ -732,6 +734,15 @@ def run_result_check(root: Path, artifact: Path) -> tuple[str, str]:
     if module is None:
         return "n/a", ""
     problems = module.result_problems(artifact, named_ok=True)
+    return ("fail", "; ".join(problems)) if problems else ("pass", "")
+
+
+def run_web_search_check(root: Path, artifact: Path) -> tuple[str, str]:
+    """A state/web-search/*.md capture must cover its axes and avoid vendor-doc-only Problem/User grounding."""
+    module = output_kinds(root)
+    if module is None or not hasattr(module, "web_search_problems"):
+        return "n/a", ""
+    problems = module.web_search_problems(artifact)
     return ("fail", "; ".join(problems)) if problems else ("pass", "")
 
 
@@ -811,6 +822,7 @@ def record_gate(
     rules: str = "n/a",
     labels: str = "n/a",
     result: str = "n/a",
+    web_search: str = "n/a",
     kind: str | None = None,
 ) -> dict[str, Any]:
     status = load_status(root)
@@ -840,7 +852,7 @@ def record_gate(
     claims_ok = claims in {"pass", "n/a"}
     kit_ok = kit in {"pass", "n/a"}
     voice_ok = voice in {"pass", "n/a", "phrase-pass", "not-run"}
-    extra_ok = all(s in {"pass", "n/a"} for s in (rules, labels, result))
+    extra_ok = all(s in {"pass", "n/a"} for s in (rules, labels, result, web_search))
     both_pass = design_ok and number_ok and claims_ok and kit_ok and voice_ok and extra_ok
     record = {
         "path": rel,
@@ -855,6 +867,7 @@ def record_gate(
         "rules": rules,
         "labels": labels,
         "result": result,
+        "web_search": web_search,
         "timestamp": utc_now(),
         "messages": messages,
         "session_id": session_id,
@@ -908,6 +921,7 @@ def run_gates(root: Path, path: Path, payload: dict[str, Any]) -> dict[str, Any]
     results["rules"] = run_rules_check(root, path) if scope["rules"] else ("n/a", "")
     results["labels"] = run_label_check(root, path) if scope["labels"] else ("n/a", "")
     results["result"] = run_result_check(root, path) if scope["result"] else ("n/a", "")
+    results["web_search"] = run_web_search_check(root, path) if scope.get("web_search") else ("n/a", "")
     messages = [f"{name}: {msg}" for name, (status, msg) in results.items() if status == "fail"]
     messages += [f"{name}={status}: {msg}" for name, (status, msg) in results.items()
                  if status not in {"fail", "n/a", "pass"} and msg]
@@ -926,6 +940,7 @@ def run_gates(root: Path, path: Path, payload: dict[str, Any]) -> dict[str, Any]
         rules=results["rules"][0],
         labels=results["labels"][0],
         result=results["result"][0],
+        web_search=results["web_search"][0],
         kind=scope["kind"],
     )
 
@@ -1321,6 +1336,37 @@ def pop_relay_failures(root: Path, session_id: str | None) -> list[dict[str, Any
     if items:
         save_status(root, status)
     return items
+
+
+NOTES_KEY = "notes"
+MAX_NOTES = 3
+
+
+def add_note(root: Path, session_id: str | None, text: str) -> None:
+    """Queue text for the agent. postToolUse hands it over as hidden context; it never becomes a chat message.
+
+    A stop hook's followup_message is submitted as the next user message, so anything meant for the agent that
+    goes out that way shows up in the PM's chat as if the PM had typed it."""
+    if not text or not session_id:
+        return
+    status = load_status(root)
+    sess = status.setdefault("sessions", {}).setdefault(session_id, {})
+    notes = sess.setdefault(NOTES_KEY, [])
+    if text not in notes:
+        sess[NOTES_KEY] = (notes + [text])[-MAX_NOTES:]
+    save_status(root, status)
+
+
+def take_notes(root: Path, session_id: str | None) -> list[str]:
+    """The queued notes for a conversation, removed so each is given once."""
+    if not session_id:
+        return []
+    status = load_status(root)
+    sess = (status.get("sessions") or {}).get(session_id) or {}
+    notes = sess.pop(NOTES_KEY, []) if sess else []
+    if notes:
+        save_status(root, status)
+    return [n for n in notes if isinstance(n, str)]
 
 
 def normalize_rel(path_like: Any, root: Path) -> str | None:

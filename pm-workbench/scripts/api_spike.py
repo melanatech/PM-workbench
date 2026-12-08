@@ -62,6 +62,7 @@ CONTRACT_TEMPLATE = {
     "base_url_sandbox": "",
     "auth": {"kind": "bearer", "env_var": "SPIKE_API_TOKEN", "header": "", "source": {"kind": "assumed", "ref": ""}},
     "required_headers": [],
+    "needs": [],
     "endpoints": [
         {
             "id": "get-thing",
@@ -113,6 +114,15 @@ Fill in contract.json:
   response.schema      the fields the flow needs; an object with no properties, or an array with no items,
                        is too weak for a stub run to mean anything (the endpoint stays at level 1)
   response.source      optional; set it to assumed when the request is documented but the response rows are not
+  needs                what the product needs from this API, one entry each: {id, for, text, met_by, gap, note}.
+                       met_by is an endpoint id, an "endpoint/variant" id, or a list of them; leave it null and
+                       write `gap` when nothing serves the need. The verdict lists every unmet need, so a contract
+                       that models only what exists cannot look complete.
+  response.variants    for one route whose rows depend on the request (a report-query endpoint): a list of
+                       {id, when, schema, example, source}. `when` maps dotted request-body paths to a value
+                       (a list value means "contains all"). The stub answers the matching variant and refuses a
+                       request that matches none; a scenario step names the one it expects with `expect_variant`.
+                       The endpoint reaches level 2 only when every variant has a passing step and real row fields.
   response.example     invented values only, never real customer or merchant data
 Fill in scenarios.json: the product flow, each field it needs (expect_fields), and the failure states
 (inject: 401/403/404/429/500...), then run `verify`.
@@ -203,14 +213,22 @@ def shape_of(value, schema=None, depth=0):
 
 
 def weak_schema(schema):
-    """True when the schema says too little for a shape check to mean anything."""
+    """True when the schema says too little for a shape check to mean anything.
+
+    An object needs properties, an array needs items, and a required property that is itself
+    weak makes the whole schema weak: a response whose `data` rows are open objects proves
+    nothing about the rows."""
     if not schema:
         return True
     kind = schema.get("type")
     if kind == "object" or "properties" in schema:
-        return not schema.get("properties")
+        props = schema.get("properties") or {}
+        if not props:
+            return True
+        return any(weak_schema(props.get(name)) for name in schema.get("required", []) if name in props)
     if kind == "array":
-        return not schema.get("items")
+        items = schema.get("items")
+        return not items or weak_schema(items)
     return kind is None
 
 
@@ -259,6 +277,45 @@ def response_documented(ep):
     return source_kind(resp) == "documented" if "source" in resp else True
 
 
+def variant_documented(ep, variant):
+    """A variant is documented by its own source, else by the response's, else by the endpoint's."""
+    if "source" in variant:
+        return source_kind(variant) == "documented"
+    return response_documented(ep)
+
+
+def _dig(obj, dotted):
+    for part in dotted.split("."):
+        if isinstance(obj, dict) and part in obj:
+            obj = obj[part]
+        else:
+            return None, False
+    return obj, True
+
+
+def variant_matches(when, body):
+    """`when` maps dotted request-body paths to a value. A list value means the request's list
+    must contain every item; anything else must be equal."""
+    for path, want in (when or {}).items():
+        got, found = _dig(body, path)
+        if not found:
+            return False
+        if isinstance(want, list):
+            if not isinstance(got, list) or any(item not in got for item in want):
+                return False
+        elif got != want:
+            return False
+    return True
+
+
+def pick_variant(ep, body):
+    """For a route whose rows depend on the request: the first response variant that matches."""
+    for variant in (ep.get("response") or {}).get("variants") or []:
+        if variant_matches(variant.get("when"), body):
+            return variant
+    return None
+
+
 def self_check(contract):
     """Problems in the contract itself, before anything runs."""
     problems = []
@@ -277,12 +334,54 @@ def self_check(contract):
             if not ep.get(field):
                 problems.append("%s: missing %s" % (eid, field))
         resp = ep.get("response") or {}
-        if "example" not in resp:
+        variants = resp.get("variants") or []
+        if not variants and "example" not in resp:
             problems.append("%s: response has no example for the stub to serve" % eid)
-        else:
+        elif "example" in resp:
             for p in validate(resp.get("schema"), resp.get("example")):
                 problems.append("%s: example breaks its own response schema (%s)" % (eid, p))
+        vseen = set()
+        for v in variants:
+            vid = v.get("id") or ""
+            if not vid:
+                problems.append("%s: a response variant has no id" % eid)
+            elif vid in vseen:
+                problems.append("%s: duplicate variant id %s" % (eid, vid))
+            vseen.add(vid)
+            label = "%s/%s" % (eid, vid or "(no id)")
+            if not v.get("when"):
+                problems.append("%s: variant has no `when`, so it would match every request" % label)
+            if "example" not in v:
+                problems.append("%s: variant has no example" % label)
+            else:
+                for p in validate(v.get("schema") or resp.get("schema"), v["example"]):
+                    problems.append("%s: variant example breaks its schema (%s)" % (label, p))
+    refs = {ep.get("id") for ep in contract.get("endpoints", [])}
+    for ep in contract.get("endpoints", []):
+        for v in (ep.get("response") or {}).get("variants") or []:
+            refs.add("%s/%s" % (ep.get("id"), v.get("id")))
+    nseen = set()
+    for need in contract.get("needs", []):
+        nid = need.get("id") or "(no id)"
+        if nid in nseen:
+            problems.append("need %s: duplicate id" % nid)
+        nseen.add(nid)
+        if not (need.get("text") or "").strip():
+            problems.append("need %s: no text" % nid)
+        targets = need_targets(need)
+        for target in targets:
+            if target not in refs:
+                problems.append("need %s: met_by names %s, which is not an endpoint or variant" % (nid, target))
+        if not targets and not (need.get("gap") or "").strip():
+            problems.append("need %s: no source and no stated gap" % nid)
     return problems
+
+
+def need_targets(need):
+    met_by = need.get("met_by")
+    if isinstance(met_by, list):
+        return [m for m in met_by if m]
+    return [met_by] if met_by else []
 
 
 def fill_path(template, params):
@@ -390,15 +489,25 @@ def make_handler(contract):
                         return self._send(status, err.get("body", {}))
                 return self._send(status, {"error": "stub_injected_%d" % status})
             schema = (endpoint.get("request") or {}).get("schema")
-            if schema:
+            resp = endpoint.get("response") or {}
+            body = None
+            if raw:
                 try:
-                    body = json.loads(raw.decode("utf-8") or "null")
+                    body = json.loads(raw.decode("utf-8"))
                 except ValueError:
-                    return self._send(400, {"error": "stub_request_not_json"})
+                    if schema:
+                        return self._send(400, {"error": "stub_request_not_json"})
+            if schema:
                 problems = validate(schema, body)
                 if problems:
                     return self._send(400, {"error": "stub_request_invalid", "details": problems})
-            resp = endpoint.get("response") or {}
+            variants = resp.get("variants") or []
+            if variants:
+                variant = pick_variant(endpoint, body)
+                if variant is None:
+                    return self._send(400, {"error": "stub_no_matching_variant",
+                                            "known": [v.get("id") for v in variants]})
+                return self._send(int(variant.get("status", resp.get("status", 200))), variant.get("example", {}))
             return self._send(int(resp.get("status", 200)), resp.get("example", {}))
 
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
@@ -442,7 +551,7 @@ def run_verify(spike):
     scenarios = json.loads(spath.read_text(encoding="utf-8")).get("scenarios", [])
     problems = self_check(contract)
     results = []
-    success_ok, failed = {}, set()
+    success_ok, failed, variants_passed = {}, set(), set()
     server = start_stub(contract)
     base = "http://127.0.0.1:%d" % server.server_address[1]
     try:
@@ -463,7 +572,14 @@ def run_verify(spike):
                                     "detail": str(exc)})
                     continue
                 detail, ok = [], True
-                expect = step.get("expect_status", (ep.get("response") or {}).get("status", 200))
+                resp = ep.get("response") or {}
+                variant = pick_variant(ep, step.get("body"))
+                good_status = (variant or {}).get("status", resp.get("status", 200))
+                expect = step.get("expect_status", good_status)
+                want_variant = step.get("expect_variant")
+                if want_variant and (variant is None or variant.get("id") != want_variant):
+                    ok = False
+                    detail.append("expected variant %s, matched %s" % (want_variant, variant.get("id") if variant else "none"))
                 if status != expect:
                     ok = False
                     detail.append("expected status %s, got %s" % (expect, status))
@@ -477,12 +593,14 @@ def run_verify(spike):
                         if field not in body:
                             ok = False
                             detail.append("missing field '%s'" % field)
-                if status == (ep.get("response") or {}).get("status", 200) and not step.get("inject"):
-                    for p in validate((ep.get("response") or {}).get("schema"), body):
+                if status == good_status and not step.get("inject"):
+                    for p in validate((variant or {}).get("schema") or resp.get("schema"), body):
                         ok = False
                         detail.append(p)
                     if ok:
                         success_ok[eid] = success_ok.get(eid, 0) + 1
+                        if variant:
+                            variants_passed.add("%s/%s" % (eid, variant.get("id")))
                 if not ok:
                     failed.add(eid)
                 results.append({"scenario": sc.get("name"), "step": i, "endpoint": eid, "ok": ok,
@@ -500,6 +618,7 @@ def run_verify(spike):
         "contract_problems": problems,
         "results": results,
         "endpoints_passed": [] if problems else passed,
+        "variants_passed": [] if problems else sorted(variants_passed),
         "endpoints_failed": sorted(failed),
         "endpoints_not_covered": sorted(ep["id"] for ep in contract.get("endpoints", []) if ep["id"] not in covered),
     }
@@ -632,13 +751,26 @@ def compute_levels(spike):
     for ep in contract.get("endpoints", []):
         level = 1 if source_kind(ep) == "documented" else 0
         notes = []
-        shape_ok = response_documented(ep) and not weak_schema((ep.get("response") or {}).get("schema"))
+        resp = ep.get("response") or {}
+        variants = resp.get("variants") or []
+        shape_note = ("stub passed, but the response shape is not documented, so the stub serves an "
+                      "invented example; held at documented")
+        if variants:
+            hit = set((verify or {}).get("variants_passed", []))
+            missing = [str(v.get("id")) for v in variants if "%s/%s" % (ep["id"], v.get("id")) not in hit]
+            shape_ok = all(variant_documented(ep, v) and not weak_schema(v.get("schema") or resp.get("schema"))
+                           for v in variants)
+            if shape_ok and missing:
+                shape_ok = False
+                shape_note = ("stub passed, but no scenario passed for variant(s) %s; held at documented"
+                              % ", ".join(missing))
+        else:
+            shape_ok = response_documented(ep) and not weak_schema(resp.get("schema"))
         if ep["id"] in passed:
             if level == 0:
                 notes.append("stub passed, but the contract shape is assumed, so that proves nothing")
             elif not shape_ok:
-                notes.append("stub passed, but the response shape is not documented, so the stub serves an "
-                             "invented example; held at documented")
+                notes.append(shape_note)
             else:
                 level = 2
         elif verify and ep["id"] in verify.get("endpoints_not_covered", []):
@@ -670,6 +802,24 @@ def build_verdict(spike):
     if problems:
         floor = 0
     real = [p for p in probes if not p.get("local")]
+    row_by_id = {r["id"]: r for r in rows}
+    hit = set((verify or {}).get("variants_passed", []))
+    need_rows = []
+    for need in contract.get("needs", []):
+        targets = need_targets(need)
+        levels = []
+        for target in targets:
+            epid, _, vid = target.partition("/")
+            lv = row_by_id[epid]["level"] if epid in row_by_id else 0
+            if vid and lv >= 2 and target not in hit:
+                lv = 1
+            levels.append(lv)
+        lvl = min(levels) if levels else None
+        need_rows.append({"id": need.get("id", ""), "for": need.get("for", ""), "text": need.get("text", ""),
+                          "met_by": targets, "level": lvl,
+                          "level_name": LEVEL_NAMES[lvl] if lvl is not None else "no data source",
+                          "gap": need.get("gap", ""), "note": need.get("note", "")})
+    unmet = [n for n in need_rows if n["level"] is None]
     unverified = []
     if source_kind({"source": (contract.get("auth") or {}).get("source")}) != "documented":
         unverified.append("authentication is assumed, not documented")
@@ -692,8 +842,12 @@ def build_verdict(spike):
         "contract_sha": contract_sha(spike),
         "level": floor,
         "level_name": LEVEL_NAMES[floor],
-        "words": VERDICT_WORDS[floor],
+        "words": VERDICT_WORDS[floor] + (
+            " It covers only the needs that have a source: %d of %d have none, listed below." % (len(unmet), len(need_rows))
+            if unmet else ""),
         "endpoints": rows,
+        "needs": need_rows,
+        "unmet_needs": len(unmet),
         "contract_problems": problems,
         "stale_evidence": stale,
         "unverified": unverified,
@@ -706,11 +860,20 @@ def build_verdict(spike):
 
 
 def render_verdict(v):
-    lines = ["**Evidence level: %d of 3, %s**" % (v["level"], v["level_name"]), "", v["words"], ""]
+    head = "**Evidence level: %d of 3, %s**" % (v["level"], v["level_name"])
+    if v.get("unmet_needs"):
+        head += " (%d of %d needs have no data source)" % (v["unmet_needs"], len(v["needs"]))
+    lines = [head, "", v["words"], ""]
     lines += ["| Endpoint | Critical | Level | Notes |", "|---|---|---|---|"]
     for r in v["endpoints"]:
         lines.append("| %s %s | %s | %d %s | %s |" % (r["method"], r["path"], "yes" if r["critical"] else "no",
                                                        r["level"], r["level_name"], "; ".join(r["notes"]) or ""))
+    if v.get("needs"):
+        lines += ["", "| Need | For | Served by | Level | Why not, or note |", "|---|---|---|---|---|"]
+        for n in v["needs"]:
+            lines.append("| %s | %s | %s | %s | %s |" % (
+                n["text"], n["for"], ", ".join(n["met_by"]) or "nothing", n["level_name"],
+                n["gap"] or n["note"] or ""))
     if v["contract_problems"]:
         lines += ["", "Contract problems (fix before trusting any level):"] + ["- " + p for p in v["contract_problems"]]
     if v["stale_evidence"]:

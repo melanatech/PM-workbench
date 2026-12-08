@@ -139,6 +139,32 @@ class WebSearchUnitTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(buf.getvalue())[0]["url"], "https://example.com/a")
 
+    def test_cli_batch_queries_parallel_and_deduped(self):
+        def fake_search(q, *, max_results=8):
+            if "first" in q:
+                return [
+                    {"title": "Shared", "url": "https://community.shopify.com/t/shared/1/", "snippet": "s1", "provider": "startpage"},
+                    {"title": "First", "url": "https://reddit.com/r/ecommerce/comments/1/a", "snippet": "s2", "provider": "startpage"},
+                ]
+            return [
+                {"title": "Shared dup", "url": "https://community.shopify.com/t/shared/1", "snippet": "s1", "provider": "startpage"},
+                {"title": "Second", "url": "https://baymard.com/blog/x", "snippet": "s3", "provider": "startpage"},
+            ]
+
+        with mock.patch.object(ws, "search", side_effect=fake_search):
+            buf = StringIO()
+            old = sys.stdout
+            sys.stdout = buf
+            try:
+                code = ws.main(["--json", "--max", "4", "-q", "first query", "-q", "second query"])
+            finally:
+                sys.stdout = old
+        self.assertEqual(code, 0)
+        rows = json.loads(buf.getvalue())
+        self.assertEqual([r["title"] for r in rows], ["Shared", "First", "Second"])
+        self.assertEqual(rows[0]["query"], "first query")
+        self.assertEqual(rows[2]["query"], "second query")
+
 
 @unittest.skipUnless(
     __import__("os").environ.get("PMWB_NET_TESTS") == "1",

@@ -143,6 +143,41 @@ class ContrastTests(unittest.TestCase):
             notes = check_voice.ai_speak_notes("This will unlock growth.\n", names)
             self.assertTrue(any("brochure" in n.why for n in notes))
 
+    def test_voice_check_skips_a_listed_product_name_but_flags_the_adjective(self):
+        import voice_check
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            style = root / "reference" / "context"
+            style.mkdir(parents=True)
+            (style / "writing-style.md").write_text("## Product names\n\n- Robust\n", encoding="utf-8")
+            names = check_voice.product_names(root)
+            self.assertEqual(names, ("Robust",))
+
+            # The product name passes, in the banned-word pass and the brochure-filler pass.
+            self.assertEqual(voice_check.mechanical_findings("The Harbor Robust launch is led by one person.\n", names), [])
+            # The lowercase adjective is still flagged by both passes.
+            adjective = "We want a robust experience for merchants.\n"
+            whys = " ".join(voice_check.mechanical_findings(adjective, names))
+            self.assertIn("banned word: robust", whys)
+            self.assertIn("brochure filler", whys)
+            # Without the list, the capitalized name is flagged as before.
+            self.assertTrue(voice_check.mechanical_findings("The Harbor Robust launch is led by one person.\n"))
+            # Other banned words are unchanged with the list loaded.
+            for word in ("seamless", "streamline", "leverage", "comprehensive"):
+                found = voice_check.mechanical_findings(f"We will {word} the plan.\n", names)
+                self.assertTrue(any(f"banned word: {word}" in f for f in found), word)
+
+            # End to end: check_one reads the list from the workspace.
+            draft = root / "drafts" / "plan.md"
+            draft.parent.mkdir()
+            draft.write_text("The Harbor Robust launch is led by one person.\n", encoding="utf-8")
+            bad = root / "drafts" / "bad.md"
+            bad.write_text("We want a robust experience for merchants.\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CHECK_VOICE_REPLY": '{"pass": true}'}):
+                self.assertEqual(voice_check.check_one(root, "drafts/plan.md"), 0)
+                self.assertEqual(voice_check.check_one(root, "drafts/bad.md"), 1)
+
     def test_patterns_only_skips_model(self):
         seen = {}
 

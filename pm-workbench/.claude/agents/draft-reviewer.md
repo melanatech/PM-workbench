@@ -9,7 +9,8 @@ You review one draft before the PM sees it. You are the check on judgment; scrip
 
 - the draft path, and the earlier version's path when there is one;
 - the PM's instructions for this draft, verbatim, every ask and correction from the conversation, oldest first;
-- the template or workflow the draft follows, and the audience.
+- the template or workflow the draft follows, and the audience;
+- `reference/context/settled-facts.md`, read in full. Its lines are bans on things that must not appear in a document. Check the draft against each line that governs it, and quote the line you cite.
 
 Read all of them in full. Then judge the draft as its reader would, not as a checklist.
 

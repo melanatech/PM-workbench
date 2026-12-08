@@ -13,11 +13,17 @@ Claude Code included, can have an OpenAI model draft or judge a piece of text an
   python3 scripts/alt_model.py ask --lane creative --prompt-file brief.md [--system "..."] [--max-tokens 4000]
   python3 scripts/alt_model.py ask --task voice-check --prompt-file draft.md
   python3 scripts/alt_model.py sync-codex [--dry-run]                  # set Codex's default model to the newest of codex_family
+  python3 scripts/alt_model.py search "question" ["question 2" ...] [--out file.md]   # web research on the web-search lane
 
 Sources: `gateway` (GET /v1/models on ANTHROPIC_BASE_URL, with the key from ANTHROPIC_API_KEY or the apiKeyHelper in
 ~/.claude/settings.json) and `cursor` (`agent --list-models`). `ask` prints the reply on stdout and one cost line on
 stderr (list-price estimate from the gateway's price table when it publishes one). Exit 2 means the model or gateway
 was unavailable, so a caller can fall back to a Claude model.
+
+`search` is explicit, never automatic: Claude Code's own WebSearch stays the default, and this is the call to make when a question
+needs depth. It runs Cursor's agent CLI (native web search and fetch) on the web-search lane's model, in an empty temp directory,
+read-only, with no saved chat, and kills the run the moment it starts a shell, sub-task, browser or MCP tool call, so it cannot open
+tabs. Exit 2 (engine missing, timed out, or killed) means: use native WebSearch instead and say so. Settings: `alt_models.web_search`.
 
 A task lane (routes.json `task_lanes`) says which tier a kind of work uses: voice checks cheap; generic writing, drafts a person
 will read, prototype design plans and brainstorms mid. Claude Code subagents stay Claude-only; this is the
@@ -29,15 +35,63 @@ import argparse
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTES = ROOT / ".claude" / "workflows" / "routes.json"
 UNAVAILABLE = 2
+COOLDOWN_REL = Path("state") / "hooks" / "alt-model-cooldown.json"
+COOLDOWN_SECONDS = 1800
+_BUDGET_ERR_RE = re.compile(r"\b(ExceededBudget|over budget|insufficient_quota)\b", re.I)
+
+
+def _cooldown_path(root: Path | None = None) -> Path | None:
+    if os.environ.get("ALT_MODEL_NO_COOLDOWN") == "1":
+        return None
+    base = root if root is not None else Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    if root is None and not (base / "state").is_dir():
+        return None
+    return base / COOLDOWN_REL
+
+
+def read_cooldown(key: str, root: Path | None = None) -> str:
+    """Active cooldown reason for ``key`` ('gateway' or 'search'), or ''."""
+    path = _cooldown_path(root)
+    if path is None or not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        entry = (data or {}).get(key) or {}
+        if float(entry.get("until") or 0) > time.time():
+            return str(entry.get("reason") or "cooldown active")
+    except (OSError, ValueError, TypeError):
+        return ""
+    return ""
+
+
+def write_cooldown(key: str, reason: str, root: Path | None = None, ttl_s: int = COOLDOWN_SECONDS) -> None:
+    path = _cooldown_path(root)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        if not isinstance(data, dict):
+            data = {}
+        data[key] = {"until": round(time.time() + ttl_s, 1), "reason": reason[:200]}
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def load_alt(routes_path: Path = ROUTES) -> dict:
@@ -94,9 +148,14 @@ def gateway_ids(creds=None) -> list[str]:
         return []
 
 
+def agent_binary() -> str | None:
+    """Cursor's agent CLI. ALT_MODEL_AGENT names another binary (tests use it)."""
+    return os.environ.get("ALT_MODEL_AGENT") or shutil.which("agent")
+
+
 def cursor_ids() -> list[str]:
     try:
-        out = subprocess.run(["agent", "--list-models"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL).stdout
+        out = subprocess.run([agent_binary() or "agent", "--list-models"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
     return [line.split(" - ")[0].strip() for line in out.splitlines() if " - " in line]
@@ -129,9 +188,12 @@ def prices(creds=None) -> dict:
     return {}
 
 
-def ask(model: str, prompt: str, system: str = "", max_tokens: int = 4000, creds=None) -> tuple[str, dict]:
+def ask(model: str, prompt: str, system: str = "", max_tokens: int = 4000, creds=None, root: Path | None = None) -> tuple[str, dict]:
     if "ALT_MODEL_FAKE_REPLY" in os.environ:
         return os.environ["ALT_MODEL_FAKE_REPLY"], {"input_tokens": 1, "output_tokens": 1}
+    cooled = read_cooldown("gateway", root)
+    if cooled:
+        raise RuntimeError(f"gateway cooldown active: {cooled}")
     creds = creds or gateway_credentials()
     if not creds:
         raise RuntimeError("no gateway credentials (set ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY, or use apiKeyHelper)")
@@ -143,11 +205,190 @@ def ask(model: str, prompt: str, system: str = "", max_tokens: int = 4000, creds
     try:
         reply = json.load(urllib.request.urlopen(req, timeout=300))
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"gateway {exc.code}: {exc.read()[:200]!r}") from exc
+        detail = exc.read()[:200]
+        msg = f"gateway {exc.code}: {detail!r}"
+        if exc.code in {402, 422, 429} and _BUDGET_ERR_RE.search(detail.decode("utf-8", errors="replace")):
+            write_cooldown("gateway", msg, root, ttl_s=3600)
+        raise RuntimeError(msg) from exc
     except (OSError, ValueError) as exc:
         raise RuntimeError(str(exc)) from exc
     text = "".join(b.get("text", "") for b in reply.get("content", []) if b.get("type") == "text")
     return text, reply.get("usage", {})
+
+
+# ---------------------------------------------------------------- web research on the web-search lane
+
+SEARCH_DEFAULTS = {"timeout_s": 90, "max_parallel": 3}
+SEARCH_PROMPT = (
+    "Research the question below using live web search and page fetches only. Plan several distinct searches, open "
+    "primary sources (official documentation, release notes, and standards for product/technical facts; community "
+    "forums, support threads, and published research for user problems) and cross-check claims across them; prefer "
+    "them over third-party summaries. Do not run commands, start sub-tasks, open a browser, read local "
+    "files or use any other tool.\n\n"
+    "Return a concise Markdown answer. Every claim carries its source URL and that source's date; write 'undated' "
+    "when a source shows none. Mark anything you could not confirm from a source as 'unverified'. Where sources "
+    "disagree, say so and name both. No speculation, no filler.\n\n"
+    "Question: {question}"
+)
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+REGISTER_PREFIXES = ("INIT", "COM", "DEC", "RISK", "TODO", "EV", "DQ")
+KEY_PREFIX = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
+# A tool call that could open a page, run a program or change something ends the run. Native search and fetch are
+# the only tools the lane exists for; listing MCP tools is harmless and stays allowed.
+FORBIDDEN_TOOL_PARTS = ("shell", "task", "browser", "computer", "edit", "write", "delete", "terminal")
+
+
+def search_settings(alt: dict) -> dict:
+    return {**SEARCH_DEFAULTS, **{k: v for k, v in (alt.get("web_search") or {}).items() if k in SEARCH_DEFAULTS}}
+
+
+def forbidden_tool(name: str) -> bool:
+    low = name.lower()
+    if "mcp" in low:
+        return low != "getmcptoolstoolcall"
+    return any(part in low for part in FORBIDDEN_TOOL_PARTS)
+
+
+def ticket_prefixes(root: Path) -> set[str]:
+    """Ticket key prefixes the PM's systems map lists in the first column of its table; none without a map."""
+    try:
+        text = (root / "reference" / "context" / "systems-map.md").read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return {cell for line in text.splitlines() if line.startswith("|")
+            for cell in [line.strip().strip("|").split("|")[0].strip()] if KEY_PREFIX.match(cell)}
+
+
+def search_refusal(question: str, prefixes: set[str] | frozenset[str] = frozenset()) -> str:
+    """Why a question must not go to an outside service, or ''."""
+    if EMAIL.search(question):
+        return "it contains an email address"
+    names = sorted(set(REGISTER_PREFIXES) | set(prefixes))
+    hit = re.search(r"\b(?:%s)-\d+\b" % "|".join(re.escape(n) for n in names), question)
+    return "it names a workspace id (%s)" % hit.group(0) if hit else ""
+
+
+def search_command(binary: str, model: str, question: str) -> list[str]:
+    return [binary, "-p", "--mode", "ask", "--trust", "--sandbox", "enabled", "--model", model,
+            "--output-format", "stream-json", SEARCH_PROMPT.format(question=question.strip())]
+
+
+def search_one(binary: str, model: str, question: str, timeout_s: int) -> dict:
+    """One question. Streams the agent's events so a forbidden tool call ends the run at once."""
+    result = {"question": question, "ok": False, "text": "", "tools": {}, "error": "", "seconds": 0}
+    work = tempfile.mkdtemp(prefix="alt-search-")
+    started = time.time()
+    proc = None
+    try:
+        proc = subprocess.Popen(search_command(binary, model, question), cwd=work, text=True, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        killed = []
+
+        def kill(reason: str) -> None:
+            if not killed:
+                killed.append(reason)
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+
+        timer = threading.Timer(timeout_s, kill, args=("no answer within %d s" % timeout_s,))
+        timer.start()
+        answer, texts = "", []
+        try:
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                kind = event.get("type")
+                if kind == "tool_call" and event.get("subtype") == "started":
+                    call = event.get("tool_call") or {}
+                    name = next(iter(call), "") if isinstance(call, dict) else ""
+                    result["tools"][name] = result["tools"].get(name, 0) + 1
+                    if name and forbidden_tool(name):
+                        kill("stopped: the run started %s" % name)
+                        break
+                elif kind == "assistant":
+                    for block in (event.get("message") or {}).get("content") or []:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            texts.append(block.get("text", ""))
+                elif kind == "result" and event.get("result"):
+                    answer = event["result"]
+        finally:
+            timer.cancel()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                kill("did not exit")
+        if killed:
+            result["error"] = killed[0]
+            return result
+        answer = (answer or "".join(texts)).strip()
+        if proc.returncode != 0 or not answer:
+            result["error"] = "exit %s with no answer" % proc.returncode
+            return result
+        result.update(ok=True, text=answer)
+        return result
+    except OSError as exc:
+        result["error"] = str(exc)
+        return result
+    finally:
+        result["seconds"] = round(time.time() - started)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def search_render(results: list[dict]) -> str:
+    if len(results) == 1 and results[0]["ok"]:
+        return results[0]["text"] + "\n"
+    return "\n".join("## %s\n\n%s\n" % (r["question"], r["text"] if r["ok"] else
+                                          "UNVERIFIED: this search returned nothing (%s)." % r["error"]) for r in results)
+
+
+def run_search(args, alt: dict) -> int:
+    cfg = search_settings(alt)
+    root = Path(args.root)
+    prefixes = ticket_prefixes(root)
+    for question in args.questions:
+        why = search_refusal(question, prefixes)
+        if why:
+            print("refused: %s. Rephrase it with public terms only." % why, file=sys.stderr)
+            return 1
+    cooled = read_cooldown("search", root)
+    if cooled:
+        print("web search unavailable: cooldown active (%s). Use native WebSearch and say so." % cooled, file=sys.stderr)
+        return UNAVAILABLE
+    binary = agent_binary()
+    if not binary:
+        print("web search unavailable: Cursor's agent CLI is not installed. Use native WebSearch.", file=sys.stderr)
+        return UNAVAILABLE
+    model = resolve(lane_family(alt, task="web-search"), "cursor", alt)
+    if not model:
+        print("web search unavailable: Cursor lists no model for the web-search lane. Use native WebSearch.", file=sys.stderr)
+        return UNAVAILABLE
+    timeout_s = args.timeout or int(cfg["timeout_s"])
+    workers = max(1, min(len(args.questions), int(cfg["max_parallel"])))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda q: search_one(binary, model, q, timeout_s), args.questions))
+    done = [r for r in results if r["ok"]]
+    if not done:
+        errors = [r["error"] for r in results if r["error"]]
+        reason = "; ".join(sorted(set(errors)))[:300] or "no answer"
+        if errors and all(e.startswith(("no answer within ", "exit ")) for e in errors):
+            write_cooldown("search", reason, root)
+        print("web search unavailable: %s. Use native WebSearch and say so." % reason, file=sys.stderr)
+        return UNAVAILABLE
+    text = search_render(results)
+    sys.stdout.write(text)
+    if args.out:
+        target = Path(args.out) if os.path.isabs(args.out) else root / args.out
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# Web search, %s\n\nRun on %s through Cursor's agent CLI.\n\n%s" % (time.strftime("%Y-%m-%d"), model, text),
+                          encoding="utf-8")
+    calls = sum(sum(r["tools"].values()) for r in results)
+    print("[web search %s: %d of %d answered, %d tool calls, %s s at most]"
+          % (model, len(done), len(results), calls, max(r["seconds"] for r in results)), file=sys.stderr)
+    return 0
 
 
 def sync_codex(config: Path, alt: dict, ids: list[str] | None = None, dry_run: bool = False) -> tuple[str, str] | None:
@@ -205,6 +446,11 @@ def main(argv=None) -> int:
     codex = sub.add_parser("sync-codex")
     codex.add_argument("--config", default=str(Path.home() / ".codex" / "config.toml"))
     codex.add_argument("--dry-run", action="store_true")
+    search = sub.add_parser("search")
+    search.add_argument("questions", nargs="+")
+    search.add_argument("--root", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    search.add_argument("--out", default="")
+    search.add_argument("--timeout", type=int, default=0)
     sub.choices["ask"].add_argument("--prompt-file", required=True)
     sub.choices["ask"].add_argument("--system", default="")
     sub.choices["ask"].add_argument("--max-tokens", type=int, default=4000)
@@ -214,6 +460,8 @@ def main(argv=None) -> int:
         change = sync_codex(Path(args.config), alt, None, args.dry_run)
         print("Codex model already current" if change is None else f"Codex model: {change[0]} -> {change[1]}" + (" (dry run)" if args.dry_run else ""))
         return 0
+    if args.cmd == "search":
+        return run_search(args, alt)
     family = args.family or lane_family(alt, args.lane, args.task)
     if family.startswith("claude:"):
         alias = family.split(":", 1)[1]

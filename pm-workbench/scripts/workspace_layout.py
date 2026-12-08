@@ -38,7 +38,7 @@ LINK_ENTRIES = (
     "AGENTS.md", "CLAUDE.md", "CONNECTIONS.md", "EVOLVING.md", "SCHEDULING.md",
     "SETUP.md", "SKILLS.md", "SOURCE-POLICY.md", "START HERE.md", "STATE-BACKUP.md",
     "BACKLOG.md", "NEW-USER-SETUP.md", "IDE-PARITY.md",
-    ".cursor", ".github", ".codex",
+    ".cursor", ".github", ".codex", ".opencode",
     "Capture Clipboard.command", "Run PM Workflow.command", ".gitignore",
 )
 

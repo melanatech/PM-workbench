@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""subagentStop: send a worker back when its result carries unsourced claims or
-failing files; file the worker's failing files under the parent conversation.
+"""subagentStop: file a worker's unsourced claims and failing files under the parent conversation.
 
 Payload (Cursor agent-exec): conversation_id, subagent_id, subagent_type, status,
 summary (worker's last assistant message), parent_conversation_id, modified_files,
-loop_count, task, description. `followup_message` continues the subagent; Cursor
-only applies it when status == "completed".
+loop_count, task, description.
+
+This hook never sends the worker back with `followup_message`. Cursor submits that text as the next user message,
+and the IDE drops it on the Task path anyway (verified 2026-11-02), so it only ever reached the PM's chat. The
+finding is filed for the coordinator instead: its stop hook queues it and post_tool_notes.py hands it over as
+hidden context.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _common import (  # noqa: E402
+    add_note,
     add_relay_failure,
     claims_followup_text,
     load_status,
@@ -31,10 +35,8 @@ from _common import (  # noqa: E402
     read_stdin_json,
     refile_for_parent,
 )
-from dispatch_inject import DISPATCH_BLOCK_REF, MARKER, build_block  # noqa: E402
-
-# Must match hooks.json loop_limit
-LOOP_LIMIT = 2
+from dispatch_inject import MARKER  # noqa: E402
+from writing_gate import failure_text, writing_failures  # noqa: E402
 
 
 def worker_transcript_path(payload: dict) -> tuple[str | None, str]:
@@ -152,8 +154,22 @@ def main() -> int:
             },
         )
 
+    # A worker that wrote a human-facing draft owes the same two steps as the coordinator. Its own conversation is
+    # not the one that gets the stop note, so the gap is filed for the parent.
+    writing_gap = []
+    if status == "completed" and parent_id and child_id and child_id != parent_id:
+        writing_gap = writing_failures(root, child_id)
+        if writing_gap:
+            add_note(
+                root,
+                parent_id,
+                f"Worker {child_id} returned. " + failure_text(writing_gap)
+                + " Do the steps yourself or send the worker back; the draft is not ready until both hold.",
+            )
+
     base = {
         "hook": "subagentStop",
+        "writing_gap": [f["path"] for f in writing_gap],
         "status": status,
         "loop_count": loop_count,
         "subagent_id": payload.get("subagent_id"),
@@ -186,11 +202,6 @@ def main() -> int:
         log_decision(root, {**base, "decision": "allow", "reason": "claims sourced or none; files ok"})
         emit({})
         return 0
-    if loop_count >= LOOP_LIMIT:
-        log_decision(root, {**base, "decision": "allow", "reason": "loop_limit reached; parent stop gate holds file failures"})
-        emit({})
-        return 0
-
     parts = []
     if not verdict["ok"]:
         parts.append(claims_followup_text(verdict, root))
@@ -201,19 +212,11 @@ def main() -> int:
             + ", ".join(f"`{p}`" for p in failing_files)
             + ". Fix them (design check or number ledger) before returning. Do not add a claim table."
         )
-    if loop_count == LOOP_LIMIT - 1:
-        parts.append(
-            "Last attempt: if you still cannot source a claim, remove it or say it is unverified "
-            "in the sentence. Do not add a claim table. Do not present it as fact."
-        )
-    task = payload.get("task") or ""
-    if MARKER not in task and DISPATCH_BLOCK_REF not in task:
-        # preToolUse does not reach Tasks dispatched via CallDynamicTool, so the
-        # worker may never have seen the block; deliver it with the send-back.
-        parts.append("The workbench rules you were dispatched without:\n" + build_block(root, task))
-    followup = "\n\n".join(parts)
-    log_decision(root, {**base, "decision": "followup", "followup_preview": followup[:300]})
-    emit({"followup_message": followup})
+    # The claim and the failing files are already filed under the parent (above), which is where the coordinator's
+    # stop hook finds them. Log what was found; say nothing to the chat.
+    note = "\n\n".join(parts)
+    log_decision(root, {**base, "decision": "filed", "note_preview": note[:300]})
+    emit({})
     return 0
 
 

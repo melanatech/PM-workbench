@@ -119,10 +119,10 @@ def load_claude_hooks(root: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def _load_cursor_common(root: Path):
-    common_path = root / ".cursor" / "hooks" / "_common.py"
+    common_path = root / "scripts" / "gates" / "common.py"
     if not common_path.is_file():
         return None
-    spec = importlib.util.spec_from_file_location("_cursor_hooks_common", common_path)
+    spec = importlib.util.spec_from_file_location("_pmw_gates_common", common_path)
     if spec is None or spec.loader is None:
         return None
     mod = importlib.util.module_from_spec(spec)

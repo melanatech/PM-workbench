@@ -114,6 +114,29 @@ await blocked(() => before(fake.hooks, "glob", { pattern: "*" }))
 const logText = fs.existsSync(path.join(tmp, "state/opencode-hook-warnings.log")) ? fs.readFileSync(path.join(tmp, "state/opencode-hook-warnings.log"), "utf8") : ""
 check("payload carries tool_name, event name, cwd", logText.includes(`Glob|PreToolUse|${tmp}`), logText)
 
+// 4. visual QA: an HTML edit reaches .claude/hooks/check_visual_qa.py through the bridge; a markdown edit does not count
+if (fs.existsSync(path.join(repo, ".claude/hooks/check_visual_qa.py"))) {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-vqa-"))
+  fs.mkdirSync(path.join(ws, ".claude/hooks"), { recursive: true })
+  fs.mkdirSync(path.join(ws, "scripts"))
+  fs.copyFileSync(path.join(repo, ".claude/hooks/check_visual_qa.py"), path.join(ws, ".claude/hooks/check_visual_qa.py"))
+  fs.copyFileSync(path.join(repo, "scripts/visual_qa.py"), path.join(ws, "scripts/visual_qa.py"))
+  const command = 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/check_visual_qa.py"'
+  fs.writeFileSync(
+    path.join(ws, ".claude/settings.json"),
+    JSON.stringify({ hooks: { PostToolUse: [{ matcher: "Write|Edit|MultiEdit|Read", hooks: [{ type: "command", command }] }] } }),
+  )
+  const vqa = await load(ws)
+  const after = (tool, input) => vqa.hooks["execute.after"]({ tool, input, status: "completed", result: "ok", sessionID: "s1" })
+  await after("write", { filePath: path.join(ws, "outputs/x/board.html"), content: "<h1>x</h1>" })
+  await after("write", { filePath: path.join(ws, "outputs/x/notes.md"), content: "# notes" })
+  const stateFile = path.join(ws, "state/hooks/visual-qa.json")
+  const edits = fs.existsSync(stateFile) ? Object.keys(JSON.parse(fs.readFileSync(stateFile, "utf8")).sessions?.s1?.edits || {}) : []
+  check("OpenCode: an HTML edit reaches check_visual_qa.py", edits.includes("outputs/x/board.html"), JSON.stringify(edits))
+  check("OpenCode: a markdown edit is not tracked as rendered output", !edits.includes("outputs/x/notes.md"), JSON.stringify(edits))
+  fs.rmSync(ws, { recursive: true, force: true })
+}
+
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures ? `\n${failures} failed` : "\nall passed")
 process.exit(failures ? 1 : 0)

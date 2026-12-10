@@ -94,8 +94,8 @@ def workflow_line(root: Path, prompt: str) -> str:
 
 WRITING = (
     "Writing: if you write anything a person will read (a doc, brief, draft, message, page, or the result you "
-    "return), first read `reference/context/pm-brain.md` and `reference/context/settled-facts.md` with the Read "
-    "tool and apply their writing guidance. After your last edit, run `python3 scripts/voice_check.py <file>` on "
+    "return), first read `reference/context/pm-brain.md` with the Read "
+    "tool and apply its writing guidance. After your last edit, run `python3 scripts/voice_check.py <file>` on "
     "each draft file and fix every finding until it exits 0. A hook denies the write without the read and queues "
     "the gap without the check. No AI-sounding headers or prose: no template headers, no em-dash chains, no "
     "\"not X, it's Y\", no runs of three, no robust, streamline, leverage, seamless, or comprehensive."
@@ -156,7 +156,7 @@ def revision_warning(prompt: str) -> str:
 MODEL = (
     "Model: an Opus or other top-tier worker never does bulk reading. Reading, extraction, transcript pulls, and "
     "fact checks go to a Sonnet-or-cheaper worker that writes a compact pack under `state/`; the top-tier worker "
-    "reads only that pack plus `reference/context/pm-brain.md` and `reference/context/settled-facts.md`, then "
+    "reads only that pack plus `reference/context/pm-brain.md`, then "
     "writes (`.claude/workflows/_protocol.md` § Model routing)."
 )
 
@@ -201,8 +201,7 @@ def model_warning(prompt: str, model: str) -> str:
     return (
         f"{MODEL_MARKER} — dispatch hook] You run on a top-tier model and this brief asks you to do bulk reading "
         f"(\"{hits[0].group(0).strip()[:60]}\"). Do not do that reading yourself. If a compact pack for this job "
-        "exists under `state/`, work from it plus `reference/context/pm-brain.md` and "
-        "`reference/context/settled-facts.md`. If none exists, stop and return a result that asks the coordinator "
+        "exists under `state/`, work from it plus `reference/context/pm-brain.md`. If none exists, stop and return a result that asks the coordinator "
         "to run a Sonnet-or-cheaper worker to do the reading, extraction, transcript pulls, and fact checks and "
         "write that pack under `state/`, then dispatch you again on the pack."
     )
@@ -320,13 +319,13 @@ def hard_deny(root: Path, tool_input: dict, base: dict) -> dict | None:
 
 
 PM_BRAIN = "reference/context/pm-brain.md"
-SETTLED_FACTS = "reference/context/settled-facts.md"
-STANDING_FILES = (PM_BRAIN, SETTLED_FACTS)
+# settled-facts is read at review (draft-reviewer, final-reviewer), not at dispatch.
+STANDING_FILES = (PM_BRAIN,)
 MAX_RULES_CHARS = 12000
 
 
 def read_standing_rules(root: Path) -> tuple[str, str]:
-    """How the PM thinks (pm-brain) plus the facts and decisions they settled. Returns (text, version)."""
+    """How the PM thinks (pm-brain). Returns (text, version)."""
     parts = []
     for name in STANDING_FILES:
         try:
@@ -358,7 +357,7 @@ def standing_rules_lines(root: Path, embed: bool) -> list[str]:
             "",
         ]
     return [
-        f"Standing rules: read `{PM_BRAIN}` and `{SETTLED_FACTS}` in full before you write anything, and apply each rule "
+        f"Standing rules: read `{PM_BRAIN}` in full before you write anything, and apply each rule "
         "that governs the file you write or the text you draft. " + conflict,
         "",
     ]

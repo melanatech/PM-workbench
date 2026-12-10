@@ -30,6 +30,7 @@ from _common import (  # noqa: E402
     project_root,
     read_stdin_json,
     reviews_pending,
+    reviewed_in_session,
     save_status,
 )
 from writing_gate import writing_followup  # noqa: E402
@@ -60,7 +61,7 @@ GATE_STEPS = (
     "2) Numbers: `python3 scripts/check_number_consistency.py --ledger "
     "<artifact-stem>-number-ledger.md <artifact>` "
     "(ledger sits beside the artifact unless declared in "
-    "`.cursor/hooks/shared-artifacts.json`)\n"
+    "`scripts/gates/shared-artifacts.json`)\n"
     "3) Voice and readability are judged by the `draft-reviewer` subagent "
     "(see Draft review below when listed). Phrase hits from "
     "`scripts/check_voice.py` are hints for it, never failures.\n"
@@ -95,7 +96,8 @@ def pending_followup(root: Path, session_id: str | None) -> tuple[str, dict]:
     reviews = [
         (path, digest)
         for path, digest in reviews_pending(root, session_id)
-        if sent.get(f"{session_id}|review|{path}|{digest}", 0) < REPEAT_LIMIT
+        if not reviewed_in_session(root, session_id, path)
+        and not any(key.startswith(f"{session_id}|review|{path}|") for key in sent)
     ]
     writing_text, writing_paths = writing_followup(root, session_id)
     info = {

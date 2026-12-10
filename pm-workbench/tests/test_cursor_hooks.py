@@ -36,9 +36,12 @@ class HookBase(unittest.TestCase):
             KIT_CURSOR / "hooks", self.root / ".cursor" / "hooks",
             ignore=shutil.ignore_patterns("pm-identity.json", "dispatch-block.md", "__pycache__"),
         )
+        shutil.copytree(WORKBENCH / "scripts" / "gates", self.root / "scripts" / "gates",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "outputs" / "daily").mkdir(parents=True)
         if self.identity:
-            (self.root / ".cursor" / "hooks" / "pm-identity.json").write_text(json.dumps(self.identity))
+            (self.root / ".claude").mkdir(exist_ok=True)
+            (self.root / ".claude" / "identity.json").write_text(json.dumps(self.identity))
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -91,6 +94,7 @@ class KitIsGeneric(unittest.TestCase):
 
     def test_identity_files_are_gitignored(self):
         ignored = (WORKBENCH / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn(".claude/identity.json", ignored)
         self.assertIn(".cursor/hooks/pm-identity.json", ignored)
         self.assertIn(".cursor/hooks/dispatch-block.md", ignored)
         self.assertTrue((KIT_CURSOR / "hooks" / "pm-identity.example.json").is_file())
@@ -151,6 +155,7 @@ class DispatchBlock(HookBase):
                        capture_output=True, text=True, cwd=self.root, check=True)
         text = (self.root / ".cursor/hooks/dispatch-block.md").read_text()
         self.assertIn("reference/context/pm-brain.md", text)
+        self.assertNotIn("settled-facts.md", text)
         self.assertNotIn("One rule.", text)
 
     def test_other_tools_untouched(self):
@@ -448,6 +453,16 @@ class NoIdentity(HookBase):
         self.assertIn("your OS username or a cloud account name", prompt)
 
 
+class OldIdentityLocation(HookBase):
+    identity = None
+
+    def test_a_workspace_made_before_the_move_is_still_read(self):
+        (self.root / ".cursor" / "hooks" / "pm-identity.json").write_text(json.dumps(FAKE_IDENTITY))
+        self.assertEqual(self.worker_stop(summary="Ask the PM (Sam). JQL `text ~ \"COGS\"` returned 0."), {})
+        status = json.loads((self.root / "state/hooks/gate-status.json").read_text())
+        self.assertTrue(status["sessions"]["coord"]["relay_failures"])
+
+
 class WorkerClaims(HookBase):
     def test_unsourced_claims_are_filed_not_sent_to_the_chat(self):
         out = self.worker_stop(summary="Item 9 has no PRD. Assigned to Sam Other.")
@@ -509,7 +524,7 @@ class DraftReview(HookBase):
 
     def setUp(self):
         super().setUp()
-        (self.root / "scripts").mkdir()
+        (self.root / "scripts").mkdir(exist_ok=True)
         shutil.copy(WORKBENCH / "scripts" / "check_voice.py", self.root / "scripts" / "check_voice.py")
         (self.root / "outputs" / "weekly").mkdir(parents=True)
 
@@ -531,8 +546,20 @@ class DraftReview(HookBase):
         self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in December.\n")
         self.assertEqual(self.queued("coord"), "")
 
+        # One review per draft per chat: edits that apply its findings do not ask for a second one.
         self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in January.\n")
+        self.assertNotIn("draft-reviewer", self.queued("coord"))
+
+    def test_a_different_chat_is_asked_to_review_the_same_draft_again(self):
+        self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in December.\n")
         self.assertIn("draft-reviewer", self.queued("coord"))
+        self.worker_stop(subagent_type="draft-reviewer", summary="PASS")
+        (self.root / self.DRAFT).write_text("# Update\n\nThe dashboard ships in January.\n", encoding="utf-8")
+        self.run_hook("after_file_edit.py", {"hook_event_name": "afterFileEdit", "conversation_id": "other",
+                                             "file_path": str(self.root / self.DRAFT), "edits": []})
+        msg = self.queued("other")
+        self.assertIn("draft-reviewer", msg)
+        self.assertIn(self.DRAFT, msg)
 
     def test_general_worker_following_the_reviewer_file_counts(self):
         self.edit(self.DRAFT, "# Update\n\nThe dashboard ships in December.\n")
@@ -551,8 +578,8 @@ class OutputKinds(HookBase):
 
     def setUp(self):
         super().setUp()
-        (self.root / "scripts").mkdir()
-        (self.root / ".claude").mkdir()
+        (self.root / "scripts").mkdir(exist_ok=True)
+        (self.root / ".claude").mkdir(exist_ok=True)
         for name in ("output_kinds.py", "check_voice.py"):
             shutil.copy(WORKBENCH / "scripts" / name, self.root / "scripts" / name)
         shutil.copy(WORKBENCH / ".claude" / "output-kinds.json", self.root / ".claude" / "output-kinds.json")
@@ -700,11 +727,11 @@ class WritingGate(HookBase):
 
     DRAFT = "outputs/weekly/update.md"
     BRAIN = "reference/context/pm-brain.md"
-    FACTS = "reference/context/settled-facts.md"
+    FACTS = "reference/context/settled-facts.md"  # read at review, so the gate never asks for it
 
     def setUp(self):
         super().setUp()
-        (self.root / "scripts").mkdir()
+        (self.root / "scripts").mkdir(exist_ok=True)
         for name in ("check_voice.py", "voice_check.py"):
             shutil.copy(WORKBENCH / "scripts" / name, self.root / "scripts" / name)
         (self.root / "outputs" / "weekly").mkdir(parents=True)
@@ -734,19 +761,16 @@ class WritingGate(HookBase):
     def gate_text(self, conv="coord"):
         return self.queued(conv)
 
-    def test_write_is_denied_until_both_standing_files_were_read(self):
+    def test_write_is_denied_until_the_pm_brain_was_read(self):
         out = self.pre_write()
         self.assertEqual(out["permission"], "deny")
         self.assertIn(self.BRAIN, out["agent_message"])
-        self.assertIn(self.FACTS, out["agent_message"])
+        self.assertNotIn(self.FACTS, out["agent_message"])
         self.read(self.BRAIN)
-        self.assertEqual(self.pre_write()["permission"], "deny")
-        self.read(self.FACTS)
         self.assertEqual(self.pre_write(), {})
 
     def test_reads_in_one_chat_do_not_count_for_another(self):
         self.read(self.BRAIN)
-        self.read(self.FACTS)
         self.assertEqual(self.pre_write(conv="other")["permission"], "deny")
 
     def test_files_nobody_reads_are_not_gated(self):
@@ -762,13 +786,13 @@ class WritingGate(HookBase):
         msg = self.gate_text()
         self.assertIn("Writing gate", msg)
         self.assertIn(self.BRAIN, msg)
+        self.assertNotIn(self.FACTS, msg)
         self.assertIn(f"scripts/voice_check.py {self.DRAFT}", msg)
         self.assertEqual(self.queued("coord").count("Writing gate"), 0)
 
     def test_passes_with_the_read_and_a_current_voice_check(self):
         self.edit("# Update\n\nThe dashboard ships in December.\n")
         self.read(self.BRAIN)
-        self.read(self.FACTS)
         done = self.voice()
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertNotIn("Writing gate", self.gate_text())
@@ -776,7 +800,6 @@ class WritingGate(HookBase):
     def test_read_without_voice_check_still_queues_the_voice_step(self):
         self.edit("# Update\n\nThe dashboard ships in December.\n")
         self.read(self.BRAIN)
-        self.read(self.FACTS)
         msg = self.gate_text()
         self.assertIn("voice_check.py", msg)
         self.assertNotIn(f"read `{self.BRAIN}`", msg)
@@ -784,7 +807,6 @@ class WritingGate(HookBase):
     def test_a_later_edit_invalidates_the_voice_check(self):
         self.edit("# Update\n\nThe dashboard ships in December.\n")
         self.read(self.BRAIN)
-        self.read(self.FACTS)
         self.assertEqual(self.voice().returncode, 0)
         self.assertNotIn("Writing gate", self.gate_text())
         self.edit("# Update\n\nThe dashboard ships in January.\n")
@@ -838,6 +860,7 @@ class WritingGate(HookBase):
         self.assertIn("Writing:", prompt)
         self.assertIn("scripts/voice_check.py", prompt)
         self.assertIn("pm-brain.md", prompt)
+        self.assertNotIn("settled-facts.md", prompt)
 
     def test_hooks_json_wires_the_gate_on_both_tool_events(self):
         cfg = json.loads((KIT_CURSOR / "hooks.json").read_text(encoding="utf-8"))["hooks"]
@@ -886,13 +909,13 @@ class ClaimFalsePositives(unittest.TestCase):
 
     def setUp(self):
         import importlib.util
-        spec = importlib.util.spec_from_file_location("cursor_common_for_claims", WORKBENCH / ".cursor" / "hooks" / "_common.py")
+        spec = importlib.util.spec_from_file_location("gates_common_for_claims", WORKBENCH / "scripts" / "gates" / "common.py")
         self.g = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.g)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         shutil.copytree(WORKBENCH / ".claude", self.root / ".claude", ignore=shutil.ignore_patterns("settings*.json"))
-        (self.root / "scripts").mkdir()
+        (self.root / "scripts").mkdir(exist_ok=True)
         shutil.copy(WORKBENCH / "scripts" / "output_kinds.py", self.root / "scripts")
 
     def tearDown(self):

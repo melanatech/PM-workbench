@@ -5,9 +5,9 @@ Two written rules were skipped because nothing checked them: read the PM's saved
 person, and run the voice check on the draft. This hook checks both from evidence.
 
   preToolUse   A Write or edit of a human-facing draft is denied until this conversation has read
-               reference/context/pm-brain.md and reference/context/settled-facts.md. After DENY_LIMIT denials for one
+               reference/context/pm-brain.md. After DENY_LIMIT denials for one
                file the write is allowed and the gap is queued instead, so a broken read signal cannot trap a chat.
-  postToolUse  Records those two reads. After a draft is written without a current voice check, hands the agent
+  postToolUse  Records that read. After a draft is written without a current voice check, hands the agent
                one reminder (hidden context) naming the command.
 
 `writing_failures` is what stop_gate.py and subagent_claims_gate.py use to queue the same finding at the end of
@@ -37,8 +37,8 @@ from _common import (  # noqa: E402
 )
 
 PM_BRAIN = "reference/context/pm-brain.md"
-SETTLED_FACTS = "reference/context/settled-facts.md"
-STANDING = (PM_BRAIN, SETTLED_FACTS)
+# settled-facts is read at review (draft-reviewer, final-reviewer), not by this gate.
+STANDING = (PM_BRAIN,)
 VOICE_COMMAND = "python3 scripts/voice_check.py"
 DENY_LIMIT = 3
 

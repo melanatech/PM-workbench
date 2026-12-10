@@ -50,11 +50,14 @@ company policy allows, install from the Claude Code panel (exact IDs):
 /plugin install chrome-devtools-mcp@claude-plugins-official
 ```
 
+`frontend-design` is optional design help for internal prototypes, mockups, presentations and other
+artifacts that are not user-facing. Use it when you ask for design help, never by default. UI meant to
+ship to customers stays on your company's component system.
+
 **Optional — Impeccable** ([impeccable.style](https://impeccable.style/#downloads)): design
 vocabulary for **internal** HTML / presentations in the live folder — not for
-customer-facing `prototypes/` (those stay on your company's UX checker, if
-you have one, named in `.claude/CLAUDE.local.md`, + `frontend-design` /
-prototype-build). Install is user/live-only (not kit git):
+customer-facing `prototypes/` (those stay on your company's UX checker or component
+system, if you have one, named in `.claude/CLAUDE.local.md`). Install is user/live-only (not kit git):
 
 ```sh
 # Claude Code (user scope — avoids writing into a symlinked kit .claude/)
@@ -62,6 +65,14 @@ npx impeccable install -y --user --providers=claude-code --no-hooks
 # Cursor (project scope inside the live folder)
 cd ~/pm-live && npx impeccable install -y --project --providers=cursor --no-hooks
 ```
+
+Impeccable stays where its installer puts it; the kit does not copy it. Cursor
+reads `.cursor/skills/impeccable/`, and the `.codex/agents/impeccable-*.toml`
+helpers call `.cursor/skills/impeccable/scripts/impeccable`. In any other editor,
+run the same installer for it (`--providers=<your editor>`) and call the
+`scripts/impeccable` inside the folder it wrote (user-scope installs land in
+`~/.claude/skills/impeccable/` or `~/.agents/skills/impeccable/`); the helpers
+work with that path in place of the `.cursor/` one.
 
 Then in chat: `/impeccable init` (or keep a live `PRODUCT.md` / soft `DESIGN.md`).
 Company palette is a preference, not a hard dependency. Details:
@@ -270,7 +281,7 @@ Two access paths, use whichever is real for you:
 
 **If it doesn't sync, or the doc is Confluence-hosted beyond your Jira/support views:** use an approved browser path only after it has been configured and tested. The browser bridge and `internal-docs-reader` are not connected or verified by default.
 
-**Binary formats:** run `bash scripts/extract_document.sh <file>` — it writes `<file>.extracted.txt` for text/csv/md, Word/RTF/HTML (`textutil`), PDF (`pdftotext` or PDFKit), and Excel `.xlsx`/`.xlsm` (stdlib cell text). Add `--formulas` on Excel when you need formula text + cached values (e.g. recreate commission logic). Exit 2/3 means re-export as txt/csv/pdf or paste (pptx, legacy `.xls`, and encrypted Office files are not in-kit). Prefer that script over inventing extractors; one-offs are fine only for a true gap you will promote or abandon in one attempt.
+**Binary formats:** run `bash scripts/extract_document.sh <file>` — it writes `<file>.extracted.txt` for text/csv/md, Word/RTF/HTML (`textutil`), PDF (`pdftotext` or PDFKit), and Excel `.xlsx`/`.xlsm` (stdlib cell text). Add `--formulas` on Excel when you need formula text + cached values (e.g. recreate a pricing model). Exit 2/3 means re-export as txt/csv/pdf or paste (pptx, legacy `.xls`, and encrypted Office files are not in-kit). Prefer that script over inventing extractors; one-offs are fine only for a true gap you will promote or abandon in one attempt.
 
 Drop anything durable-but-unprocessed into `inbox/documents/`; `/capture process-inbox`
 is a prompt workflow that may index it into `reference/user-research/` or the

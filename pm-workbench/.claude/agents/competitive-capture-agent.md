@@ -38,7 +38,7 @@ This runs on the local machine (DuckDuckGo → Bing fallback), independent of Be
 Chat is not storage. **You write the file yourself** before returning to the parent.
 
 1. `mkdir -p state/competitive` (Bash).
-2. Slug the competitor name (lowercase, hyphens): e.g. `shopify-pos`, `paypal-zettle`.
+2. Slug the competitor name (lowercase, hyphens): e.g. `acme-pay`, `northwind-crm`.
 3. Write **`state/competitive/YYYY-MM-DD-<slug>.md`** with Edit (today's date). Use this **heading order** so runs stay comparable:
 
 ```

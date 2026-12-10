@@ -74,7 +74,7 @@ You type one of eight commands. Six are routers over the workflows in `routes.js
 | `/capture` | `meeting-closeout`, `process-inbox` |
 | `/brief` | `get-started`, `context-setup`, `daily-brief`, `return-brief`, `meeting-prep` |
 | `/sync` | `jira-reconcile`, `ripple-check`, `context-reconcile`, `roadmap-update`, `rotate-registers` |
-| `/discover` | `discovery`, `research-plan`, `research-package`, `competitive-scan`, `learn-product-flow`, `code-dive`, `api-spike`, `explore-brief` |
+| `/discover` | `discovery`, `research-plan`, `research-package`, `competitive-scan`, `learn-product-flow`, `code-dive`, `api-spike`, `explore-brief`, `behavior-study` |
 | `/build` | `prd-package`, `prototype-build`, `prd-prototype-sync`, `experiment-package`, `experiment-analyze`, `launch-package` |
 | `/report` | `weekly-update`, `okr-refresh`, `strategy-refresh`, `roadmap-build`, `workbench-health`, `monthly-review`, `ship-signal` |
 
@@ -102,9 +102,11 @@ Plain language that matches a row **is** an instruction to run that workflow. Co
 | "What's new in discovery" / "any new themes" / "what are users saying" | `/discover discovery` |
 | "Pull this week's/month's numbers" / "OKR refresh" / "update metrics" | `/report okr-refresh` |
 | "Draft my weekly update" / "leadership update" | `/report weekly-update` |
-| "Ship signal" / "did this release move the needle" / "advance the release loop" / "release readout" | `/report ship-signal` |
+| "Ship signal" / "did this release move the needle" / "advance the release loop" / "release readout" / "confirm ship" (after the session-start notice names a likely ship) / "run ship-signal for INIT-nnn" | `/report ship-signal` (a "confirm ship" first runs `python3 scripts/ship_detect.py confirm <id>`; "dismiss ship" runs `... dismiss <id>`) |
+| A plain sentence that a flagged feature ramped, e.g. "INIT-nnn is at 100% today" / "rolled to 10% on the 9th" | Log it: `python3 scripts/ship_detect.py ramp INIT-nnn --percent <n> [--date YYYY-MM-DD]` (the readout uses the 100% date as the ship date) |
 | "Find people to talk to about X" / "plan research" (criteria only — never names) | `/discover research-plan` |
 | "Product brief" / "explore brief" / "check-in brief" / "what is this and what does it do" / "what should the requirements focus on" / "how do I explain this to the team" / "how do I sell this" / "options for INIT-/COM-" / "alternatives before a PRD" | `/discover explore-brief` |
+| "How do customers use X" / "what do people actually do on this page" / "usage baseline before we build" / "behavior study" | `/discover behavior-study` |
 | "Spec out X" / "write a PRD for X" | `/build prd-package` |
 | "Build a prototype of X" / "mock this up" | `/build prototype-build` |
 | "Do the PRD and prototype for X still match" | `/build prd-prototype-sync` |

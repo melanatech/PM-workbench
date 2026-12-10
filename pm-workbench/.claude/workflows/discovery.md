@@ -23,6 +23,8 @@ This is a continuous-discovery tool, not a one-shot report. Discovery is the ong
 
 Across every mode: cross-check against `registers/initiatives.csv` and name when a finding touches something already being built. Name your sources and access paths. Recommend a next step only when the evidence warrants one — sometimes the honest output is "we don't know enough yet; here's the question to go answer."
 
+**Offer a behavior study.** When the question is how people use the current feature or page ("what do customers do with X today"), and the evidence base has no usage counts for it, offer `.claude/workflows/behavior-study.md` (`/discover behavior-study`): verified event ids, counts through data-pull, a sample of recordings. Its findings come back here as `direct` evidence rows. Offer it; do not run it unasked.
+
 **Fan-out after ingest or a material answer (required).** Read `.claude/workflows/_fan-out.md`. Mode 2 (ingest) and any mode that surfaces a contradicted assumption or cross-initiative theme must update assumptions/learning/priorities/competitive/INIT notes as they apply — not only `evidence.csv`. End with the Surfaces updated block.
 
 ## Synthesis checklist (modes 1, 3, and 4)

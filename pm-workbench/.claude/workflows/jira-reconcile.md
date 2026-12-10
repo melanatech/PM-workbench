@@ -49,7 +49,7 @@ Then write `state/jira-snapshots/[date].json` and the diff in `outputs/weekly/[d
    - Scope described differently in PRD vs. Jira
    - Completed work still in active views (Done/Complete stage or all children closed, still on the board)
 
-6. **Output a proposed change set.** Use the ticket block below for high-signal items (blockers, wrong stage, link/comment fixes, INIT drift). Bulk hygiene (many past-target or stale keys) may be a **table** in the report plus Tier 3 listed once — do not force 30+ identical prose blocks.
+6. **Output a proposed change set.** Read Jira first: before proposing a new ticket, search for an existing one (key, summary words, linked initiative). When one covers it, propose a comment on that ticket and name the key; propose a new ticket only when the search finds none, and say what was searched. Use the ticket block below for high-signal items (blockers, wrong stage, link/comment fixes, INIT drift). Bulk hygiene (many past-target or stale keys) may be a **table** in the report plus Tier 3 listed once — do not force 30+ identical prose blocks.
 ```
 Ticket: ABC-123
 Current state: [status] / [delivery stage if different]
@@ -60,6 +60,8 @@ Confidence: High/Medium/Low
 ```
 
 7. For approved changes: draft the exact text for the Atlassian MCP / internal tool (or type it via browser with my live approval). **Mechanical fixes** (links, comments, missing metadata) can batch under one approval once I trust the accuracy — **priority, owner, dates, scope, status, and delivery-stage changes are always individually approved.** Default this workflow to **read-only against Jira** until I approve a PROPOSALS block. Link and comment writes in the tracker are Tier 2. After I approve a batch, apply it, then re-read each touched ticket and verify the record matches what was approved. Do not mark the batch done from the write call alone.
+
+   **Ticket links (default rule; to change it, edit here or say "change this rule to..."; see `reference/context/workflow-notes.md` § jira-reconcile).** Link only tickets that directly relate: the design, front-end or back-end ticket for the same piece of work, or a ticket that actually depends on the other. Do not link tickets that only touch the same area or screen. Use a neutral link type such as "relates to" or the existing paired-ticket link. Never use "blocks" or "is blocked by": people read that link type without opening the other ticket. Say a blocker in words, in the description or a comment, with the ticket key. A blocked label is fine when the description says what blocks it. This applies to every proposed link or paste block in `jira-reconcile`, `meeting-closeout`, and ticket drafts.
 
 8. **Code vs board.** From the live workspace, run:
 

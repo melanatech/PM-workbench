@@ -12,7 +12,7 @@ Question: $ARGUMENTS
 
 1. State the question in one sentence.
 2. Name the grain: person, session, event, case, or transaction. Use the words this workspace already uses for those grains.
-3. Write keyword sets for the catalog sweep (table names, then column names). For reporting questions, add: reporting, reports, statements, export, csv, download, analytics, dashboard, reconciliation, reconcile, filter, breakdown, data, numbers.
+3. Write keyword sets for the catalog sweep (table names, then column names). Add your product area's synonyms from `reference/context/search-keywords.md` to every catalog and knowledge search, alongside the topic's own words. If that file is still the template, ask its three questions once before the sweep.
 4. Sweep the catalog the connected warehouse exposes. Record the query text.
 5. For each plausible table, run a one-day existence count. Do not scan a month.
 6. Look for a join key back to the accepted identity spine for this workspace.
@@ -24,7 +24,7 @@ Question: $ARGUMENTS
    - `found-no-join` (the table exists; no join key to the identity spine)
    - `not-found-after-probe` (the catalog sweep returned nothing)
    - `blocked-with-reason` (a named reason, after the probe, such as auth failure or no date column)
-10. For anything still unknown, write a paste-ready prompt for the companion agent that might know (search, wiki, or meetings). Do not pretend the agent was called.
+10. For anything still unknown, write a paste-ready prompt for another AI agent that may know, such as Slackbot, Rovo, or Copilot. Do not pretend the agent was called.
 
 Write one row per candidate into the workspace source atlas (see `reference/templates/source-atlas-template.md`). Include the probe date and the query text. Never write "unavailable" without a probe row.
 

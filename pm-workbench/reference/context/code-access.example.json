@@ -1,6 +1,7 @@
 {
   "mcp_prefix": "mcp__<server>__",
   "budget": 6,
+  "preferred_repos": [],
   "repos": {
     "<dir under repos/>": {
       "mcp_repo_id": "<owner/name in the code index, or null when it is not indexed>",

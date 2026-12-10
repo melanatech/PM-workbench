@@ -1,0 +1,13 @@
+rule,file,section,how_to_change
+Jira link rules,reference/context/workflow-notes.md,jira-reconcile,"Edit the jira-reconcile section, or say ""change the Jira link rule to..."""
+Code questions,reference/context/workflow-notes.md,code-dive,"Edit the code-dive section, or say ""change the code question rule to..."""
+Code access policy,reference/context/code-access.json,,"Edit the file (copy code-access.example.json): which repos the code index covers and how stale it may be"
+Write gate,reference/context/workflow-notes.md,Write gate,"Edit the Write gate section, or say ""change the write gate to..."""
+Protected-file handling,reference/context/workflow-notes.md,process-inbox,"Edit the process-inbox section, or say ""change how protected files are handled to..."""
+Usage-review suggestions,reference/context/workflow-notes.md,workbench-health,"Edit the workbench-health section, or say ""change the usage-review rule to..."""
+Search keywords,reference/context/search-keywords.md,,"Edit the file, or say ""change the search keywords to..."""
+Roadmap grouping fields,reference/context/workflow-notes.md,roadmap-update,"Edit the roadmap-update section with your field names, or say ""change the roadmap grouping fields to..."""
+Status-update format,reference/templates/status-update-template.md,,"Edit the template, or say ""change the status update format to..."""
+Status-update schedule,reference/context/workflow-notes.md,weekly-update,"Edit the weekly-update section, or say ""change the status update schedule to..."""
+Models and cost limits,.claude/workflows/routes.json,,"Edit the file: which model each workflow runs on, and the cost limits"
+Doing what is asked,AGENTS.md,Standing rules for any agent harness,"Edit the standing rules, or say ""change this rule to..."""

@@ -2,6 +2,8 @@
 
 Keep earlier questions. Add four lenses. Tag every new question with: lens, job, candidate source, atlas status, next step (probe, pull, or companion prompt), and whether it is a net-new feature with no analog.
 
+Mark each question with its source lane: data lake, session replay, support text, or blocked (with the reason).
+
 Status values match the source atlas: accepted, candidate, found-no-join, not-found-after-probe, blocked-with-reason.
 
 The full population is the base. A named subgroup is a cut, never the only population.

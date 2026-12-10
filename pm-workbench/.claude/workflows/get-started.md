@@ -33,11 +33,17 @@ Say so in one sentence. Do **not** re-run `create_live_workspace.py`.
 
 Then give a short first-week card (chat only; optional save to `outputs/daily/YYYY-MM-DD-get-started.md` if useful):
 
-1. `/brief context-setup` — drafts context from material already on disk, your own chat, and a short interview. Personal identity goes to `.claude/CLAUDE.local.md` (gitignored). Do not hand-edit tracked `CLAUDE.md`.
-2. Optional: fictional practice in a **separate** isolate — from the kit: `python3 scripts/load_fixture.py lumenly --isolate /tmp/pm-workbench-lumenly` (never load the fixture into the live folder).
-3. Drop a real meeting note in `inbox/meetings/` → `/capture meeting-closeout` or `/quick-close`.
-4. Chrome clips → `/capture process-inbox`.
-5. Point at `NEW-USER-SETUP.md` only for browser / scheduling / stubs when they ask.
+1. Say "fill my context" — drafts context from material already on disk, your own chat, and a short interview. Personal identity goes to `.claude/CLAUDE.local.md` (gitignored). Do not hand-edit tracked `CLAUDE.md`.
+   It also asks what your area is called in the product, in tickets and the warehouse, and in customers' words, and fills `reference/context/search-keywords.md`.
+2. Add your own repos. Ask once: "List the repos your team works in (organization/name and local path). `develop/experiences` and similar must be sub-folders of your workspace for code-dive and prototype-build to work fully." Write only what they answer, and invent no repo, org or path:
+   - Copy `reference/context/code-access.example.json` to `reference/context/code-access.json` when that file does not exist, and delete its placeholder entry.
+   - Add one entry under `repos` per answer. The key is the folder name, `slug` is `organization/name`, `paths` holds the workspace-relative path (for example `develop/<repo>`), and `mcp_repo_id` is `null` until a code index covers it. Leave `preferred_repos` empty unless they name a repo that should win every surface it covers.
+   - Run `python3 scripts/check_workspace.py` and pass each warning on in plain words. A repo must be a real folder inside the workspace, not a symlink to a checkout elsewhere, so Claude Code's workspace-scoped tools and hooks can read it; ask them to clone or move it under `develop/<repo>`.
+   - No repos to list: skip this step and write nothing.
+3. Optional: fictional practice in a **separate** isolate — from the kit: `python3 scripts/load_fixture.py lumenly --isolate /tmp/pm-workbench-lumenly` (never load the fixture into the live folder).
+4. Drop a real meeting note in `inbox/meetings/`, then say "close out this meeting".
+5. Chrome clips: say "process the web clips".
+6. Point at `NEW-USER-SETUP.md` only for browser / scheduling / stubs when they ask.
 
 Stop. Do not run Phase 2 product seeding unless they have an org playbook and ask for it.
 
@@ -76,7 +82,7 @@ After success, print the script’s “Next steps” to the PM in plain language
 Tell them clearly:
 
 1. **File → Open Folder** on the new live path (e.g. `~/pm-live`) — make it the **first** (or only) folder. Slash commands and hooks run from live, not from living only in the git clone.
-2. In the new folder, they can say “how do I get started” again (Path A) or start with `/quick-close` / `/capture`.
+2. In the new folder, they can say “how do I get started” again (Path A), or just describe the first thing they want done in plain words.
 3. Optional org seed pack: unpack after open, if their team gave them one.
 4. Full checklist remains in `NEW-USER-SETUP.md` / `START HERE.md` in the kit — they do not need to read it upfront.
 

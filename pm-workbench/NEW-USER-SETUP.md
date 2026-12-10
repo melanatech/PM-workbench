@@ -158,6 +158,8 @@ Steps:
 5. Log the remote once in `reference/links.csv` (an L- row); optional notes: `prototype-source: <surface>`.
 6. Point `/discover code-dive` at `repos/<name>`. Do **not** copy the whole tree into `prototypes/` or commit it into the kit (`repos/**` is gitignored for a reason). For demos, port only the pieces the baseline needs and list them in `BASELINE-SOURCES.md`.
 
+7. **Add your own repos.** Keep each checkout in a real sub-folder of the workspace, for example `develop/<repo>` (`develop/experiences` for a product UI repo), not only at a path outside it. Name that path under `paths` for the repo in `reference/context/code-access.json` (copy `code-access.example.json`) so the code gate and the code index recognise it. List a repo under `preferred_repos` there when it should win every surface it covers. Saying "how do I get started" asks for your repos and writes this file. `python3 scripts/check_workspace.py` warns when a listed repo is missing or sits outside the workspace (a symlink to a checkout elsewhere counts as outside).
+
 Skip this section if you have no UI base yet — `repos/` and `prototypes/` can stay empty.
 
 **Soft reuse + shared kit:** after you have one good greenfield prototype, list stealable pieces in `reference/design/prototype-components.md`. When `prototypes/_shared/` exists (package `@pm-live/prototype-kit`), new web prototypes depend on `file:../_shared` and import primitives from it; the soft catalog is for pieces not yet promoted. See `reference/design/shared-prototype-package.md`. Stakeholder handoff: static `index.html`, or React `npm run build` / optional `npm run share` (single-file HTML) so recipients need not `npm install`.
@@ -185,12 +187,12 @@ In the Claude Code panel:
 | Plugin | Useful for |
 |---|---|
 | `atlassian` | Jira / Confluence reads for `/sync jira-reconcile` and wiki checks. On first reconcile, record which field(s) mean delivery stage for that board on the `reference/links.csv` row (Status alone is often not enough). Authenticate when the plugin prompts. |
-| `frontend-design` | Visual quality on `/build prototype-build` |
+| `frontend-design` | Optional design help for internal prototypes, mockups, presentations and other artifacts that are not user-facing. Use it when you ask for design help, never by default. Not for UI that ships to customers |
 | `slack` | Channel/thread context when paste/export is not enough |
 | `github` | Repo/PR lookups for prototypes and kit PRs (not a substitute for local `git`) |
 | `figma` | Design tokens / frames when `reference/design/` is thin |
 | `chrome-devtools-mcp` | Inspect a live Chrome tab (perf, network, DOM) — separate from the Workbench Clipper and Playwright `browser-bridge` |
-| **Impeccable** (optional, not a Claude marketplace plugin) | Internal HTML / presentation polish via `/impeccable …` ([install](https://impeccable.style/#downloads)). **Not** for customer-facing prototypes — use your company's UX checker, if you have one (named in `.claude/CLAUDE.local.md`), + `frontend-design` there. Prefer: `npx impeccable install -y --user --providers=claude-code --no-hooks` plus Cursor project install under the live folder. Soft company design preference only; do not force private design-system packages. Note it in `.claude/CLAUDE.local.md` if you use it. |
+| **Impeccable** (optional, not a Claude marketplace plugin) | Internal HTML / presentation polish via `/impeccable …` ([install](https://impeccable.style/#downloads)). **Not** for customer-facing prototypes — use your company's UX checker or component system, if you have one (named in `.claude/CLAUDE.local.md`). Prefer: `npx impeccable install -y --user --providers=claude-code --no-hooks` plus Cursor project install under the live folder. Soft company design preference only; do not force private design-system packages. Note it in `.claude/CLAUDE.local.md` if you use it. |
 
 If a plugin is “not found,” refresh the marketplace:
 `/plugin marketplace update claude-plugins-official` (or

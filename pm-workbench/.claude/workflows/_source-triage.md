@@ -113,11 +113,11 @@ Storyboards, phase playgrounds, capability maps, prototypes, mockups:
 
 ### Other teams' business processes
 
-Examples: commission prep guides, partner commission process docs.
+Examples: a finance team's month-end close guide, a support team's escalation process doc.
 
 - Role `business-process`.
 - Write a short current-state baseline in the matching `learning/` entity
-  (e.g. INIT-035 for commissions): steps, inputs, systems, manual pain points.
+  (the initiative the process belongs to): steps, inputs, systems, manual pain points.
 - Pain points become EV rows only when stated as observed problems.
 
 ### Stakeholder stances

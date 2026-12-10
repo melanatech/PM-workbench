@@ -1,0 +1,10 @@
+{
+  "_note": "Copy to reference/context/ship-sources.json and fill in. scripts/ship_detect.py reads it daily (read-only). jira_projects are the ticket prefixes to search for tickets resolved in the last 30 days. Each repo needs its GitHub slug and one deploy signal: production_deployment (a successful GitHub deployment to `environment`), push_to_main (a merge to the default branch is the deploy), or release_tag (a published release after the merge).",
+  "jira_projects": ["ABC", "XYZ"],
+  "jira_base_url": "https://your-company.atlassian.net",
+  "repos": [
+    {"name": "web-app", "github": "your-org/web-app", "default_branch": "main", "deploy_signal": "production_deployment", "environment": "production"},
+    {"name": "api", "github": "your-org/api", "default_branch": "main", "deploy_signal": "push_to_main"},
+    {"name": "mobile-sdk", "github": "your-org/mobile-sdk", "default_branch": "main", "deploy_signal": "release_tag"}
+  ]
+}

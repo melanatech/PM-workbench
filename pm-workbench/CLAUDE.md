@@ -17,6 +17,7 @@ Personal, company, and project specifics live in `.claude/CLAUDE.local.md` or `r
 - Every output file named in a reply is a working markdown link with a path relative to the workspace root (for example `outputs/strategy/2026-10-21/q4-roadmap-board.html`). Never a bare filename or a path relative to the file's folder.
 - Confluence drafts are always Markdown files, never HTML.
 - Adding to, updating, or extending an existing artifact (page, board, gallery, prototype, doc, deck): edit that file in place. Keep its design, CSS, markup, layout, components, and voice; change only the asked-for content. Redesign, new template, or rebuild needs the PM's explicit ask. If the structure can't hold it, ask once. HTML: `scripts/check_design_preserved.py` must pass.
+- Anything rendered gets screenshots at three widths, looked at, before it is called done. `node .claude/skills/prototype-build/qa/qa-prototype.mjs <path>` takes them; a hook blocks the stop until they were opened.
 
 ## Two modes
 

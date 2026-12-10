@@ -24,6 +24,8 @@ The roadmap lives in more than one place, and a change that lands in only one of
 3. **Present one grouped diff across all surfaces** for batched review; date/priority/scope changes still called out individually. On approval: apply what's applicable (Jira via the established path), hand over paste-ready text for the surfaces only you can touch (spreadsheet, deck), and verify applied changes by re-reading them.
 4. Log the change to `registers/decisions.csv` if it reflects a decision (with source; If a new decision overrides an active one, put the old id (or ids, `;`-separated) in the new row's `supersedes` column instead of describing the reversal in text; never edit the old row. Do this only when the source states the override explicitly; when it is ambiguous, ask in the output instead of guessing.), and update each affected initiative's row.
 
+**Grouping fields (default rule; to change it, edit here or say "change this rule to...").** Before saying an item is on the roadmap, or that a proposed create or update will show on the roadmap view, check that its tracker item sets the grouping fields the roadmap view uses, theme and team. An item missing either does not appear on a view that groups by them. The actual field names and option values live in `reference/context/workflow-notes.md` § roadmap-update. If that section is missing, ask for the field names once and do not infer them.
+
 **Required input:** the change and its reason. If the reason is missing ("scorecards slips" — why?), ask — a roadmap change without a stated reason becomes an unanswerable question in three weeks.
 
 **First run:** ask where the roadmap spreadsheet and deck live (links → `reference/links.csv`) and which Slack channel carries roadmap updates.

@@ -31,7 +31,7 @@ Sound like a person on the team talking. Specific, spoken, worth reading.
 - A share of a readout covers the readout's headlines and actions, including earlier findings that still matter.
 - The language ban still applies on a share copy: no workbench ids (INIT, RISK, COM, TODO, DEC), no pm-brain, no register names, no `outputs/` paths, and no section that narrates the evidence process.
 
-When drafting or rewriting a team-facing artifact, put this section into the writing instructions. The edit constraint is the Write gate in `reference/context/pm-brain.md`. Numbered artifacts also follow `.claude/workflows/_protocol.md` Publish. Voice check: `.claude/workflows/_protocol.md` § Voice check.
+When drafting or rewriting a team-facing artifact, put this section into the writing instructions. The edit constraint is the Write gate (`.claude/workflows/_operator-rules.md`; your own wording in `reference/context/workflow-notes.md` § Write gate). Numbered artifacts also follow `.claude/workflows/_protocol.md` Publish. Voice check: `.claude/workflows/_protocol.md` § Voice check.
 
 ## Product names
 

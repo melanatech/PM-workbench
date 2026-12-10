@@ -18,6 +18,8 @@ From that, the brief also answers:
 - How do we explain it to the team so the discussion is productive?
 - How does the PM sell it cross-functionally?
 
+When the open question is how people use the current feature today and no study of it exists, offer `.claude/workflows/behavior-study.md` (`/discover behavior-study`) before the options section; its findings go to `registers/evidence.csv` and the brief cites them. Offer it; do not run it unasked.
+
 It is **not** a PRD package. No readiness score-as-PRD-gate, Feature Contract, stakeholder reviewer panel, or opus path. When the PM later wants a full PRD, they run `/build prd-package` (same gatherer).
 
 **Hard rules**

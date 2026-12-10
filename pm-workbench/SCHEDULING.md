@@ -1,6 +1,6 @@
 # SCHEDULING.md — unattended and in-session runs, from the command line
 
-This workbench runs from the Claude Code command line (terminal or Cursor), so scheduling uses two lanes that share the same guardrails. Pick the lane by whether a session is open.
+This workbench runs from the Claude Code command line (a terminal, or the terminal in your editor), so scheduling uses two lanes that share the same guardrails. Pick the lane by whether a session is open.
 
 | | Lane 1: your computer's scheduler | Lane 2: `/loop` in an open session |
 |---|---|---|
@@ -32,6 +32,8 @@ python3 scripts/run_scheduled.py --list          # every task name
 python3 scripts/run_scheduled.py daily-brief --dry-run   # show the exact claude command, run nothing
 ```
 
+The scheduler tries Claude first. If it reports it is out of credits, the next engine on your list takes that prompt, and the next run starts at Claude again. List the engines you want, in order, in `~/.pm-workbench/scheduler-engines` (names `claude`, `codex`, `cursor`, one or more per line; `#` starts a comment). With no list, the fallback is the first one installed of `codex`, then `cursor`. `--engine` or `PM_SCHED_ENGINE` pins one engine for a run. Codex runs `codex exec` in its workspace-write sandbox; the wrapper does not switch off MCP servers set in `~/.codex/config.toml`, so keep write-capable ones out of it for unattended runs. GoCode is the launcher in front of `claude` and `codex`, so both already run through it. Cursor stays an option and is never required.
+
 Suggested set:
 
 | Task | Schedule | Wrapper command |
@@ -43,7 +45,7 @@ Suggested set:
 | jira-reconcile | Weekly, Wed 7:15 | `jira-reconcile` (needs an export in `inbox/`; otherwise it logs BLOCKED) |
 | weekly-update-draft | Weekly, Thu 15:00 | `weekly-update-draft` (drafts for Friday review) |
 | okr-refresh | Weekly, Fri 7:15 | `okr-refresh` (needs an export; otherwise BLOCKED) |
-| monthly-review | 1st of the month, 8:50 | `monthly-review` |
+| monthly-review | 1st of the month, 8:50 | `monthly-review` (When `--with-measurement` is installed, the first weekly `usage-review` of a month carries the same monthly check, so a build that installs the usage review can drop this row.) |
 | usage-review | Weekly, Fri 16:40 | `usage-review` (Sonnet: how you use the workbench, where it goes wrong, cost and suggestions; writes `outputs/usage/<date>-review.md`. Installed with `--with-measurement`.) |
 
 **Editor insights reports feed the usage review.** The monthly `editor-insights` job (day 1, 9:20; `scripts/editor_insights.py`, installed with `--with-measurement`) refreshes both:
@@ -52,6 +54,8 @@ Suggested set:
 - Codex: it runs [codex-session-insights](https://github.com/search?q=codex-session-insights&type=repositories) (`npx codex-session-insights`), a community tool that reads local Codex sessions and writes an HTML and JSON report modelled on Claude Code's `/insights`. If you already scheduled it inside Codex (a `run-monthly.sh` under `~/.codex/session-insights/`), the job runs that instead. Reports land in `~/.codex/usage-data/session-insights/<YYYY-MM>/`. Another community option, `codex-insights` (a bash and jq script that calls `codex exec`), produces a similar report; the job does not use it.
 - Both reports are copied into `outputs/usage/` so the review can link them.
 - Cursor has no insights report. The review reads Cursor agent transcripts directly.
+- Extra monthly steps: `reference/context/monthly-jobs.json` (copy `reference/context/monthly-jobs.example.json`) lists `{"name", "command"}` entries that the job runs from the workspace after the two steps above. A failing entry prints one line and does not fail the job. A command that writes a counts file to `state/usage-inputs/<YYYY-MM>-<tool>.md` shows up in the review pack under "Other tools", labelled as covering all projects on this machine.
+- Recurring data refresh: the same list can hold a job that re-runs accepted data queries from their saved SQL when their refresh policy says they are due (weekly or monthly), with no model call, and saves each run next to the query. A job like this should leave the registry row alone and append a BLOCKED row to `logs/run-log.csv` when it cannot run, so `scripts/session_notice.py` and the usage review show the failure. The example list has a `data-refresh` placeholder to replace with your own command. A monthly job refreshes weekly queries once a month, so for a weekly cadence schedule that command yourself (cron, launchd or Task Scheduler) in addition.
 
 Pick minutes that are not :00 or :30 if exact time matters; the API is busiest then.
 
@@ -70,8 +74,10 @@ That writes and loads three agents in `~/Library/LaunchAgents`. Each runs `/usr/
 | `com.pm-workbench.daily-brief` | Weekdays 7:27, with 9:27 and 11:27 catch-up slots and `--once-per-day` |
 | `com.pm-workbench.todo-sweep` | Weekdays 7:43, with 9:43 and 11:43 catch-up slots and `--once-per-day` |
 | `com.pm-workbench.inbox-watch` | Weekdays, every hour at minute 12 from 8 through 18, with `--if-new-inbox` |
+| `com.pm-workbench.ship-detect` | Weekdays 6:50 (script task, no model): refreshes `repos/`, then `scripts/ship_detect.py` writes `state/ship-candidates/<date>.json`; the session-start notice shows likely ships |
+| `com.pm-workbench.ship-signal-due` | Weekdays 7:05, `--if-checkback-due --once-per-day`: runs the first ship-signal stage only when a launched initiative's `check_back` date has come |
 | `com.pm-workbench.metrics-snapshot` | Fridays 16:00, only with `--with-measurement` (script task, no model) |
-| `com.pm-workbench.workbench-health` | Fridays 16:15, only with `--with-measurement` (script task, no model) |
+| `com.pm-workbench.workbench-health` | Fridays 16:15, only with `--with-measurement` (script task, no model). Also archives old, finished register rows when a register passes a size or age threshold (`state/rotation/` holds a note of what moved), and on its first run of a month writes `outputs/monthly/<date>-kit-change-impact.md`. |
 
 `--dry-run` prints the plists and writes nothing. Script tasks (`python3 scripts/run_scheduled.py --list` marks them `script:`) run a kit script directly, obey `state/PAUSE`, don't count toward the daily cap, and save their output to `state/scheduled/<task>.txt`. `python3 scripts/workbench_health.py` lists each installed calendar job's last success under "Scheduled jobs" and marks it `STALE` after 72 hours without one (weekly jobs: more than a day past their slot); the daily brief surfaces those.
 

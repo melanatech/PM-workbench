@@ -1,0 +1,10 @@
+[
+  {
+    "name": "example-usage-input",
+    "command": "echo replace this command with one that writes a counts file to state/usage-inputs/<YYYY-MM>-<tool>.md"
+  },
+  {
+    "name": "data-refresh",
+    "command": "echo replace this command with one that re-runs your accepted recurring data queries from their saved SQL and saves each run under state/"
+  }
+]

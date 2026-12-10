@@ -4,7 +4,7 @@ model: opus
 argument-hint: [what we want to test / opportunity id]
 ---
 
-Execution mode: **standard** (fast=0 reviewers, standard=1 reviewer, deep=full panel — see CLAUDE.md). Override inline if I say so.
+Execution mode: **standard** (fast=0 reviewers, standard=1–2, deep=full panel — see CLAUDE.md). Override inline if I say so.
 
 Experiment package for: $ARGUMENTS
 
@@ -15,7 +15,7 @@ Experiment package for: $ARGUMENTS
 ## Uncertainty triage — run this BEFORE designing anything
 
 Most things called "experiments" don't need an experiment, and none of the cheap
-cases need the five-reviewer panel. Classify first:
+cases need more than one or two reviewers. The five-reviewer panel runs only in Deep, the same as PRDs and prototypes. Classify first:
 
 1. **Usability / "will they understand it" question** → this is *research*, not an
    experiment. Route to `/discover research-plan`. Stop.
@@ -25,9 +25,9 @@ cases need the five-reviewer panel. Classify first:
 3. **Low-risk directional test** (small, reversible, no major commitment rides on
    it) → *one reviewer*: `causal-reviewer`, or the one whose lens fits the main risk. No panel.
 4. **High-stakes causal decision** (a real, hard-to-reverse bet depends on the
-   result) → *full panel* (the five reviewers).
+   result) → *two reviewers in Standard* (`causal-reviewer` + `instrumentation-reviewer`, or the pair that matches the main risk). Offer Deep for the full five-reviewer panel.
 
-Only case 4 earns the panel. State which case this is and why in one line.
+Only case 4 earns more than one reviewer, and only Deep earns the full panel. State which case this is and why in one line.
 
 ## The plan leads with learning
 
@@ -51,8 +51,10 @@ Gaps and constraints come after, and stay short. Use `[NEEDS INPUT: … — who 
 
 Dispatch reviewers by name: in Cursor, the Task tool with `subagent_type` set to the agent name (the `.cursor/agents/` mirror pins each reviewer's model); in Claude Code, the agents in `.claude/agents/`. Each sees only the design, not each other's opinions or who wrote it.
 
+- Cases 1 and 2: no experiment, so no reviewers.
 - Case 3: one reviewer.
-- Case 4: all five in parallel (`causal-reviewer`, `instrumentation-reviewer`, `ux-harm-reviewer`, `business-value-reviewer`, `ops-feasibility-reviewer`).
+- Case 4 in Standard (the default): two reviewers in parallel, `causal-reviewer` + `instrumentation-reviewer`, or the pair whose lenses fit the primary risk (say which and why). Never more than two in Standard.
+- Case 4 in Deep: all five in parallel (`causal-reviewer`, `instrumentation-reviewer`, `ux-harm-reviewer`, `business-value-reviewer`, `ops-feasibility-reviewer`). Deep runs only after the usage estimate is printed and the user says yes (`.claude/workflows/_protocol.md` § Execution modes). Offer it at the end of a Standard case-4 run, or run it when the user asks for the full panel.
 
 Label verdicts "AI pre-review — not validated by stakeholders." If any FAIL, the plan isn't ready: show the plan with the failing reviewer and why, and stop. Don't revise and resubmit automatically. PASS WITH CONDITIONS: fold each condition into the plan or list it under open inputs.
 

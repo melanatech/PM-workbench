@@ -59,7 +59,7 @@ If a note conflicts with a dated context line, report the conflict (rule 8). Do 
 
 ## Lane 4 — Interview, only for the gaps
 
-One batched message. Ask only what Lane 1–3 could not source. Typical leftovers: decision philosophy, how I prioritize, two or three real writing examples, recurring meetings, leadership chain. Do not ask for a fact a register, a harvest excerpt, or a memory note already states.
+One batched message. Ask only what Lane 1–3 could not source. Typical leftovers: decision philosophy, how I prioritize, two or three real writing examples, recurring meetings, leadership chain, and the three search-keyword questions in `reference/context/search-keywords.md` (what my area is called in the product, in tickets and the warehouse, and in customers' words). Do not ask for a fact a register, a harvest excerpt, or a memory note already states.
 
 If I decline, leave `[NEEDS INPUT: …]` on those rows and stop. Do not fill them from general knowledge.
 

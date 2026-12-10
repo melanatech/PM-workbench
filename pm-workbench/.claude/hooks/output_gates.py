@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Output gates for Claude Code: the same checks the Cursor hooks run.
+"""Output gates for Claude Code: the same checks every editor's hooks run.
 
 Which checks a file gets comes from its output kind (.claude/output-kinds.json).
-The gate code is shared with the Cursor hooks (.cursor/hooks/_common.py), so both
-editors judge a file the same way and record into the same state/hooks/gate-status.json.
+The gate code is shared (scripts/gates/common.py), so every editor judges a file
+the same way and records into the same state/hooks/gate-status.json.
 
 - PostToolUse Write|Edit|MultiEdit: run the file's gates. A failure is shown to
   Claude (exit 2) with what to fix.
@@ -31,7 +31,7 @@ MAX_REVIEWS_PER_FILE = 2  # per chat; matches guard_runs.py REVIEW_CAP, so the S
 
 
 def load_gates(root: Path):
-    path = root / ".cursor" / "hooks" / "_common.py"
+    path = root / "scripts" / "gates" / "common.py"
     if not path.is_file():
         return None
     spec = importlib.util.spec_from_file_location("_pmw_gates", path)

@@ -31,7 +31,12 @@ sys.path.insert(0, os.path.dirname(__file__))
 from _common import payload, root, rel, block, warn  # noqa: E402
 
 REGISTER_RE = re.compile(r"\b(?:DEC|COM|RISK|EV|INIT|TODO)-\d{3,5}\b")
-USERS_RE = re.compile(r"/Users/[A-Za-z0-9_./\-]+")
+# A personal home-folder path: macOS /Users/<name>, Windows C:\Users\<name>, Linux and WSL /home/<name>.
+USERS_RE = re.compile(
+    r"[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9_.\-]+(?:[\\/][A-Za-z0-9_.\-]+)*[\\/]?"
+    r"|/Users/[A-Za-z0-9_./\-]+"
+    r"|(?<![\w.~:/@-])/home/[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_./\-]*)?"
+)
 TAG_RE = re.compile(
     r"\[(?:NEEDS INPUT[^\]]*|hypothesis[^\]]*|external::training)\]",
     re.I,

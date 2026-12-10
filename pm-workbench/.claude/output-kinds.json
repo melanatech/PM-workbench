@@ -4,6 +4,7 @@
     "outputs/",
     "drafts/",
     "roadmap/",
+    "prototypes/",
     "state/web-search/"
   ],
   "checks": {
@@ -129,6 +130,17 @@
         "paths": [
           "*/_*/*",
           "outputs/spikes/*/evidence/*"
+        ]
+      },
+      "checks": {}
+    },
+    {
+      "id": "prototype",
+      "label": "Prototype source or QA output",
+      "reader": "reviewers of the prototype",
+      "match": {
+        "paths": [
+          "prototypes/*"
         ]
       },
       "checks": {}

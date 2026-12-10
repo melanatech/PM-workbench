@@ -20,6 +20,7 @@ browser-profiles/
 .claude/CLAUDE.local.md
 .claude/settings.local.json
 .claude/.settings.json.lock
+.claude/identity.json
 .cursor/hooks/pm-identity.json
 .cursor/hooks/dispatch-block.md
 .cursor/skills/impeccable/

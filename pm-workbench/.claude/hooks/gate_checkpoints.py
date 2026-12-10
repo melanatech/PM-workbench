@@ -20,7 +20,6 @@ Both notes reach the agent as hidden context, never as a chat message. Sub-agent
 read-only ones (session-reader, Explore, the code explorers, the reviewers) are exempt: their output is what they
 return. Scheduled runs are exempt. Every error fails open.
 """
-import fcntl
 import hashlib
 import json
 import os
@@ -29,6 +28,11 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows has no fcntl; locked() below uses msvcrt there. macOS and Linux still use flock.
+    fcntl = None
 
 sys.path.insert(0, os.path.dirname(__file__))
 from _common import block, payload, root  # noqa: E402
@@ -106,11 +110,26 @@ def locked(base):
     path = os.path.join(base, LOCK)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+            return
+        import msvcrt  # Windows: lock the first byte, retrying until it is free
+        fh.seek(0)
+        while True:
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                time.sleep(0.05)
         try:
             yield
         finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def load_state(base):

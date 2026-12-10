@@ -51,7 +51,7 @@ try:
             parity_issues += [f"kit: {m}" for m in (cip.hook_parity_problems(KIT) + cip.rule_problems(KIT)) if f"kit: {m}" not in parity_issues]
         if parity_issues:
             block(
-                "IDE hook parity check failed (every Claude hook must stay bridged to Cursor, Codex, and OpenCode):\n"
+                "IDE hook parity check failed (every Claude hook must stay bridged to the other editors that are installed):\n"
                 + "\n".join("  - " + m for m in parity_issues[:20])
             )
     if not ckg.in_kit(full) or not full.is_file():

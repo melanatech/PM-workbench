@@ -9,6 +9,8 @@ decisions.csv: the one-time header migration that appends a `supersedes` column 
 old row kept, padded with an empty cell) is allowed, and a `supersedes` value must name
 earlier DEC- ids (this file or archive/registers-*/), never itself. A file that
 scripts/register_reset.py archived byte-for-byte today may be replaced by a smaller one.
+initiatives.csv: the same kind of one-time migration may append `ship_date`, `ramp_log` and `check_back`
+(see scripts/ship_detect.py migrate).
 """
 import sys, os, csv, io, re, glob, datetime
 sys.path.insert(0, os.path.dirname(__file__))
@@ -16,6 +18,8 @@ from _common import payload, root, rel, block, warn
 
 CURRENT_STATE_REGISTERS = {'commitments.csv', 'risks.csv', 'initiatives.csv', 'todos.csv'}
 SUPERSEDES_REGISTERS = {'decisions.csv'}
+# One-time header migrations: the columns a register may gain, appended in this order, old rows padded with empty cells.
+HEADER_MIGRATIONS = {'decisions.csv': ['supersedes'], 'initiatives.csv': ['ship_date', 'ramp_log', 'check_back']}
 
 try:
     p = payload()
@@ -44,12 +48,15 @@ try:
         old_hdr = old_rows[0]
         old_records = [x for x in old_rows[1:] if any(c.strip() for c in x)]
         new_records = [x for x in rows[1:] if any(c.strip() for c in x)]
-        migrating = base in SUPERSEDES_REGISTERS and hdr == old_hdr + ['supersedes']
+        added = hdr[len(old_hdr):] if hdr[:len(old_hdr)] == old_hdr else []
+        wanted = HEADER_MIGRATIONS.get(base, [])
+        migrating = bool(added) and added == [c for c in wanted if c in added] and not set(added) & set(old_hdr)
         if migrating:
-            if new_records[:len(old_records)] != [x + [''] for x in old_records]:
-                block(f"{r}: adding the supersedes column must leave every existing row unchanged with an empty "
-                      "supersedes cell. Links for old rows come from `python3 scripts/propose_supersedes.py` after approval.")
-            old_records = [x + [''] for x in old_records]
+            if new_records[:len(old_records)] != [x + [''] * len(added) for x in old_records]:
+                block(f"{r}: adding {', '.join(added)} must leave every existing row unchanged with empty cells. "
+                      + ("Links for old rows come from `python3 scripts/propose_supersedes.py` after approval."
+                         if base in SUPERSEDES_REGISTERS else "`python3 scripts/ship_detect.py migrate --apply` does this safely."))
+            old_records = [x + [''] * len(added) for x in old_records]
         elif hdr != old_hdr:
             block(f"REGISTER HEADER CHANGED in {r}. Keep the header exactly: {','.join(old_hdr)}")
         reset = os.path.isfile(today_archive) and open(today_archive, encoding='utf-8').read() == existing

@@ -457,7 +457,8 @@ def _git(runner: Callable, repo: Path, *args: str) -> str:
 
 def commit_and_push(runner: Callable, repo: Path, message: str) -> str:
     """Commit everything in `repo` on main and push it. Returns the commit hash."""
-    if _git(runner, repo, "rev-parse", "--abbrev-ref", "HEAD") != "main":
+    # `symbolic-ref` names the branch even before the first commit; `rev-parse --abbrev-ref HEAD` fails there.
+    if _git(runner, repo, "symbolic-ref", "--short", "HEAD") != "main":
         raise PushError(f"{repo} is not on main; push_kit pushes main only")
     _git(runner, repo, "add", "-A")
     if runner(["git", "diff", "--cached", "--quiet"], repo).returncode != 0:

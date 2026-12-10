@@ -48,7 +48,7 @@ class FakeRunner:
     def __call__(self, command, cwd):
         self.calls.append((list(command), str(cwd)))
         out = ""
-        if command[:3] == ["git", "rev-parse", "--abbrev-ref"]:
+        if command[:3] == ["git", "symbolic-ref", "--short"]:
             out = self.branch
         elif command[:2] == ["git", "rev-parse"] and "--show-toplevel" in command:
             out = str(cwd)
@@ -145,6 +145,34 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(push_kit.PushError):
             push_kit.publish(kit, empty, plant(self, {"README.md": "b"}), "m", False, True, runner)
         self.assertNotIn("push", runner.verbs())
+
+
+class FirstCommitTests(unittest.TestCase):
+    """Real git, a local bare folder as the remote: the first commit in a repo with no commits yet."""
+
+    def git(self, cwd, *args):
+        done = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_the_first_commit_in_a_new_repo_is_made_and_pushed(self):
+        remote = plant(self, {})
+        self.git(remote, "init", "--bare", "-b", "main")
+        repo = plant(self, {"README.md": "first"})
+        self.git(repo, "init", "-b", "main")
+        self.git(repo, "remote", "add", "origin", str(remote))
+        self.git(repo, "config", "user.email", "test@example.com")
+        self.git(repo, "config", "user.name", "Test")
+        commit = push_kit.commit_and_push(push_kit.run_command, repo, "first publish")
+        self.assertEqual(commit, self.git(remote, "rev-parse", "main"))
+        self.assertEqual(self.git(remote, "log", "-1", "--format=%s", "main"), "first publish")
+
+    def test_a_new_repo_on_another_branch_is_refused_before_a_commit(self):
+        repo = plant(self, {"README.md": "first"})
+        self.git(repo, "init", "-b", "topic")
+        with self.assertRaises(push_kit.PushError):
+            push_kit.commit_and_push(push_kit.run_command, repo, "m")
+        self.assertEqual(subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True).returncode != 0, True)
 
 
 class SyncTests(unittest.TestCase):

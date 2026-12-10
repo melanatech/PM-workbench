@@ -87,6 +87,11 @@ def _artifact_text(path: Path) -> str:
         p = _VisibleText()
         p.feed(raw)
         return " ".join(p.parts)
+    # A source-receipts block (scripts/share_guard.py) holds file hashes, not figures.
+    raw = re.sub(r"<!-- source-receipts\n.*?-->\n?", "", raw, flags=re.S)
+    # So is the "not ready to share" banner, which names the failure it came from.
+    raw = re.sub(r"^> \*\*NOT READY TO SHARE:\*\*.*\n?", "", raw, flags=re.M)
+    raw = re.sub(r'<div class="not-ready-banner"[^>]*>.*?</div>\n?', "", raw, flags=re.S)
     # Slack drafts: drop the workbench "draft, do not post" header line only.
     lines = raw.splitlines()
     if lines and lines[0].strip().lower().startswith("draft,"):
@@ -223,6 +228,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Saved result CSV/MD whose numbers also count as traced (repeatable; "
         "usually unnecessary when the ledger has a Gate sources section)",
     )
+    ap.add_argument(
+        "--mark-not-ready",
+        action="store_true",
+        help="when numbers are untraced, put the 'not ready to share' line first in each failing artifact "
+        "(scripts/share_guard.py); a later pass removes it",
+    )
     ap.add_argument("artifacts", nargs="+", type=Path)
     args = ap.parse_args(argv)
 
@@ -265,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     print()
 
     missing: list[str] = []
+    failing: dict[Path, int] = {}
     for art in args.artifacts:
         if not art.is_file():
             print(f"ERROR: artifact not found: {art}", file=sys.stderr)
@@ -284,12 +296,19 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [{mark}] {display:>10}  |  {ctx}")
             if not ok:
                 missing.append(f"{art}: {display} — {ctx}")
+                failing[art] = failing.get(art, 0) + 1
         print()
 
     if missing:
         print(f"FAIL: {len(missing)} number(s) not traced to ledger/sources:")
         for line in missing:
             print(f"  - {line}")
+        if args.mark_not_ready:
+            import share_guard  # same folder
+
+            for art, count in failing.items():
+                share_guard.mark_not_ready(art, f"{count} number(s) not traced to the ledger; see the number-consistency gate output")
+                print(f"  marked not ready to share: {art}")
         return 1
 
     print(

@@ -17,15 +17,42 @@ sys.path.insert(0, str(WORKBENCH / "scripts"))
 import check_kit_generic  # noqa: E402
 
 
+def internal_build_with_company_layer() -> bool:
+    """True in the internal build, where company/ holds the company's own layer. The public kit has no such folder."""
+    return (WORKBENCH / "company" / "TOOLS.md").is_file()
+
+
+def under_company(path: Path) -> bool:
+    try:
+        return path.resolve().relative_to(WORKBENCH.resolve()).parts[:1] == ("company",)
+    except ValueError:
+        return False
+
+
 class GeneralizationTests(unittest.TestCase):
     def test_no_private_terms_in_any_kit_file(self):
-        hits = check_kit_generic.scan(check_kit_generic.kit_files())
+        files = check_kit_generic.kit_files()
+        if not internal_build_with_company_layer():
+            hits = check_kit_generic.scan(files)
+        else:
+            # An internal build holds the company layer under company/ on purpose: it names the company's own
+            # tools and hosts. The public part of the tree stays strict. The company layer still gets the built-in
+            # patterns (personal emails, home paths, private wiki and dashboard links), minus a git SSH address
+            # and an internal hostname, which its docs may name. The push script checks it again against the
+            # manifest's allowed terms.
+            hits = check_kit_generic.scan([path for path in files if not under_company(path)])
+            hits += [hit for hit in check_kit_generic.scan([path for path in files if under_company(path)])
+                     if "(internal hostname)" not in hit and "'git@" not in hit]
         self.assertEqual(hits, [], "private terms in the kit:\n" + "\n".join(hits))
 
     def test_terms_file_and_local_context_are_gitignored(self):
-        root = WORKBENCH.parent
-        for rel in (".claude/kit-private-terms.txt", ".claude/CLAUDE.local.md", ".cursor/hooks/pm-identity.json"):
-            r = subprocess.run(["git", "check-ignore", "-q", f"{WORKBENCH.name}/{rel}"], cwd=root)
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=WORKBENCH, capture_output=True, text=True)
+        if top.returncode != 0:
+            self.skipTest("the kit is not inside a git checkout")
+        root = Path(top.stdout.strip()).resolve()
+        prefix = WORKBENCH.resolve().relative_to(root)
+        for rel in (".claude/kit-private-terms.txt", ".claude/CLAUDE.local.md", ".claude/identity.json", ".cursor/hooks/pm-identity.json"):
+            r = subprocess.run(["git", "check-ignore", "-q", (prefix / rel).as_posix()], cwd=root)
             self.assertEqual(r.returncode, 0, f"{rel} must be gitignored")
 
     def test_checker_catches_a_planted_term(self):

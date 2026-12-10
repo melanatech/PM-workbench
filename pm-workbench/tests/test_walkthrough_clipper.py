@@ -11,7 +11,7 @@ class WalkthroughClipperTests(unittest.TestCase):
     def test_manifest_v05_permissions(self):
         text = (CLIPPER / "manifest.json").read_text(encoding="utf-8")
         # Walkthrough landed in 0.5; transcript slow-scroll is 0.6+
-        self.assertTrue('"0.5.0"' in text or '"0.6.0"' in text)
+        self.assertRegex(text, r'"version":\s*"0\.[56]\.\d+"')
         self.assertIn("storage", text)
         self.assertIn("alarms", text)
         self.assertIn("pmwb-wt-mark", text)

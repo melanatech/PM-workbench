@@ -9,11 +9,12 @@ guardrails (Plan D):
     does not use up a slot
   * the previous run still holds state/.scheduled.lock -> skipped-running (stale after 2 hours)
   * --if-new-inbox and nothing new in inbox/ since the last successful run -> skipped-nothing-new
+  * --if-checkback-due and state/ship-checkbacks.json lists nothing -> skipped-nothing-new
   * --once-per-day and this task already logged `ok` today -> skipped-done-today (lets the installer add
     catch-up slots without running the job twice)
   * the engine's endpoint refuses a TCP connection after three tries -> skipped-offline (a laptop waking for
     maintenance often has no network yet; the next slot retries). Claude: ANTHROPIC_BASE_URL (environment,
-    else ~/.claude/settings.json "env"). Cursor: CURSOR_API_ENDPOINT, else api2.cursor.sh.
+    else ~/.claude/settings.json "env"). Cursor: CURSOR_API_ENDPOINT, else api2.cursor.sh. Codex: no probe.
   * otherwise it runs the engine in this folder:
       claude (default): `claude -p` with `--permission-mode dontAsk` (anything that would need an answer is
         denied; Claude Code 2.1+ has no `--permission-prompts` flag), an append-system-prompt that says nobody
@@ -22,8 +23,15 @@ guardrails (Plan D):
         the Cursor account instead of the Claude gateway. `--force` because print mode cannot ask; `--sandbox
         enabled` keeps shell writes inside the workspace and off the network; MCP servers stay unapproved, so
         nothing reaches Jira, Slack or Confluence. The rule 22 note goes in the prompt.
-    Pick the engine with --engine, PM_SCHED_ENGINE, or one word in ~/.pm-workbench/scheduler-engine, so an
-    installed LaunchAgent switches without a reinstall.
+      codex: `codex exec` in the workspace-write sandbox, with the rule 22 note in the prompt. This script does
+        not switch off MCP servers listed in ~/.codex/config.toml, so keep write-capable ones out of it for
+        unattended runs. GoCode is the launcher in front of `claude` and `codex` (its shims), so both engines
+        already run through it; it has no engine of its own.
+    Pick the engine with --engine, PM_SCHED_ENGINE, or the list in ~/.pm-workbench/scheduler-engines (engine
+    names in priority order, one or more per line; a later one runs only when the one before it is out of
+    credits), so an installed LaunchAgent switches without a reinstall. With no list, Claude goes first and the
+    first installed of codex, cursor is the fallback. The older one-word file ~/.pm-workbench/scheduler-engine
+    still works.
     A non-zero exit appends a BLOCKED row to logs/run-log.csv so tomorrow's brief and the session-start notice
     (scripts/session_notice.py) show it. No desktop banners. Each prompt gets --timeout-minutes (default 45)
     of awake time; a run past that is killed, logged failed with exit 124, and BLOCKED, so a hung run cannot
@@ -64,8 +72,13 @@ PAUSE = os.path.join("state", "PAUSE")
 LOCK = os.path.join("state", ".scheduled.lock")
 SCRIPT_LOCK = os.path.join("state", ".scheduled-script.lock")
 SCRIPT_OUTPUT = os.path.join("state", "scheduled")
-ENGINES = ("claude", "cursor")
+ENGINES = ("claude", "codex", "cursor")
+FALLBACK_ENGINES = ("codex", "cursor")  # after Claude, the first one installed
 ENGINE_FILE = os.path.join("~", ".pm-workbench", "scheduler-engine")
+ENGINE_LIST_FILE = os.path.join("~", ".pm-workbench", "scheduler-engines")
+ENGINE_LABELS = {"claude": "claude", "codex": "Codex CLI (codex)", "cursor": "Cursor CLI (cursor-agent)"}
+SIGN_IN_HINTS = {"claude": "run `claude` once to sign in", "codex": "Codex CLI: run `codex login` once",
+                 "cursor": "Cursor CLI: run `agent login` once"}
 CURSOR_ENDPOINT = "https://api2.cursor.sh"
 # A failed model run shorter than this did no model work and does not count toward the daily cap.
 CAP_FAILED_SECONDS = 300
@@ -82,11 +95,14 @@ TASKS = {
     "discovery-delta": ["/discover discovery what's new since the last run"],
     "monthly-review": ["/report monthly-review"],
     "usage-review": ["/report workbench-health"],
+    "ship-signal-due": ["/report ship-signal start the first stage for each initiative listed in "
+                        "state/ship-checkbacks.json; stop at the first gate"],
 }
 # task name -> kit script and its arguments, run with this python, no model (Plan E schedules)
 SCRIPT_TASKS = {
+    "ship-detect": ["scripts/ship_detect.py", "--refresh"],
     "metrics-snapshot": ["scripts/workbench_metrics.py", "--snapshot"],
-    "workbench-health": ["scripts/workbench_health.py"],
+    "workbench-health": ["scripts/workbench_health.py", "--rotate-if-needed"],
     "decisions-integrity": ["scripts/register_view.py", "integrity", "decisions"],
     "complaints-remeasure": ["scripts/workbench_complaints.py"],
     "editor-insights": ["scripts/editor_insights.py"],
@@ -182,6 +198,8 @@ def done_today(task):
 def gateway_address(engine="claude"):
     """(host, port) the engine talks to, else None. Cursor: CURSOR_API_ENDPOINT or api2.cursor.sh, never the
     Claude gateway. Claude: ANTHROPIC_BASE_URL from the environment or ~/.claude/settings.json."""
+    if engine == "codex":
+        return None  # its provider lives in ~/.codex/config.toml; nothing to probe here
     if engine == "cursor":
         url = os.environ.get("CURSOR_API_ENDPOINT") or CURSOR_ENDPOINT
     else:
@@ -222,23 +240,50 @@ def out_of_credits(output):
     return any(marker in text for marker in CREDIT_MARKERS)
 
 
-def engine_order(flag):
-    """An explicit --engine, PM_SCHED_ENGINE, or a non-auto engine file pins ONE engine. Otherwise Claude first,
-    then Cursor only if Claude reports it is out of credits. Every run starts at Claude again, so it switches back
-    by itself when Claude credits refresh."""
+def engine_installed(binary):
+    return bool(binary) and (shutil.which(binary) is not None or os.path.isfile(binary))
+
+
+def listed_engines():
+    """Engine names from ~/.pm-workbench/scheduler-engines, in order (spaces, commas or lines; # starts a comment).
+    None when there is no list; an unknown name stays in so the caller can refuse it."""
+    try:
+        with open(os.path.expanduser(ENGINE_LIST_FILE), encoding="utf-8") as handle:
+            words = [w for line in handle for w in line.split("#")[0].replace(",", " ").split()]
+    except OSError:
+        return None
+    return list(dict.fromkeys(w.lower() for w in words)) or None
+
+
+def engine_order(flag, binaries=None):
+    """An explicit --engine or PM_SCHED_ENGINE pins ONE engine. Otherwise a list in scheduler-engines sets the
+    order: the first engine runs, the next only if it reports it is out of credits. With no list, a non-auto
+    one-word scheduler-engine file pins one engine, and anything else means Claude first and the first installed
+    of FALLBACK_ENGINES after it. Every run starts at the first engine again, so it switches back by itself when
+    credits refresh. None means an unknown engine name."""
+    binaries = binaries or {}
+    explicit = flag or os.environ.get("PM_SCHED_ENGINE", "")
+    listed = None if explicit else listed_engines()
+    if listed:
+        return listed if all(name in ENGINES for name in listed) else None
     pinned = chosen_engine(flag, default="auto")
-    if pinned == "auto":
-        return ["claude", "cursor"]
-    return [pinned] if pinned else None
+    if pinned is None:
+        return None
+    if pinned != "auto":
+        return [pinned]
+    later = next((name for name in FALLBACK_ENGINES if engine_installed(binaries.get(name, name))), None)
+    return ["claude", later] if later else ["claude"]
 
 
-def failure_note(prompt, code, output):
+def failure_note(prompt, code, output, engine="claude"):
     tail = " ".join((output or "").strip().splitlines()[-2:])[:200]
     if "ExceededBudget" in (output or ""):
         return (f"{prompt} exited {code}: the model gateway says the account is over its spend budget. "
-                f"Ask the gateway admin to reset or raise it, or switch the engine to cursor. {tail}")
+                f"Ask the gateway admin to reset or raise it, or put another engine in "
+                f"~/.pm-workbench/scheduler-engines. {tail}")
     if "not logged in" in (output or "").lower():
-        return f"{prompt} exited {code}: the engine is not signed in (Cursor CLI: run `agent login` once). {tail}"
+        return (f"{prompt} exited {code}: the engine is not signed in "
+                f"({SIGN_IN_HINTS.get(engine, 'sign in to it once')}). {tail}")
     return f"{prompt} exited {code}. {tail}"
 
 
@@ -263,6 +308,16 @@ def inbox_has_new():
         seen = {}
     current = inbox_snapshot()
     return any(seen.get(path) != mtime for path, mtime in current.items())
+
+
+def checkback_due():
+    """True when state/ship-checkbacks.json (written by scripts/ship_detect.py) lists a launched initiative whose
+    check_back date has come and that has no release folder yet."""
+    try:
+        with open(p("state", "ship-checkbacks.json"), encoding="utf-8") as handle:
+            return bool(json.load(handle).get("due"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def remember_inbox():
@@ -302,13 +357,23 @@ def build_command(claude, prompt, task=""):
             "--allowedTools", ",".join(ALLOWED_TOOLS), "--append-system-prompt", UNATTENDED_NOTE]
 
 
-def cursor_prompt(prompt):
-    """The Cursor CLI has no system-prompt flag, so the rule 22 note leads the prompt, and the router file is
-    named in case print mode does not expand the slash command."""
+def plain_prompt(prompt):
+    """An engine with no system-prompt flag (Cursor, Codex): the rule 22 note leads the prompt, and the router
+    file is named in case print mode does not expand the slash command."""
     command, _, rest = prompt.lstrip("/").partition(" ")
     args = f" with the arguments `{rest}`" if rest else ""
     return (f"{UNATTENDED_NOTE}\n\nRun the workbench command `{prompt}`: read `.claude/commands/{command}.md` "
             f"and follow it{args}.")
+
+
+cursor_prompt = plain_prompt  # the name older callers and tests use
+
+
+def build_codex_command(codex, prompt):
+    # exec is Codex's non-interactive mode. workspace-write keeps shell writes in the workspace and off the
+    # network; --cd pins the workspace so a LaunchAgent's working directory does not matter.
+    return [codex, "exec", "--sandbox", "workspace-write", "--cd", ROOT, "--skip-git-repo-check",
+            plain_prompt(prompt)]
 
 
 def build_cursor_command(agent, prompt, model=""):
@@ -400,13 +465,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("task", nargs="?")
     parser.add_argument("--if-new-inbox", action="store_true", help="run only if inbox/ has a new or changed file")
+    parser.add_argument("--if-checkback-due", action="store_true",
+                        help="run only if state/ship-checkbacks.json lists a due ship-signal check-back")
     parser.add_argument("--max-runs-per-day", type=int, default=5)
     parser.add_argument("--once-per-day", action="store_true", help="skip if this task already ran ok today")
     parser.add_argument("--timeout-minutes", type=float, default=45, help="per prompt; 0 means no limit")
     parser.add_argument("--no-probe", action="store_true", help="do not check the model gateway first")
     parser.add_argument("--claude", default=os.environ.get("CLAUDE_BIN") or "claude")
-    parser.add_argument("--engine", choices=ENGINES, help="claude or cursor (default: PM_SCHED_ENGINE, then "
-                        "~/.pm-workbench/scheduler-engine, then claude)")
+    parser.add_argument("--engine", choices=ENGINES, help="claude, codex or cursor (default: PM_SCHED_ENGINE, then "
+                        "~/.pm-workbench/scheduler-engines, then claude with the first installed fallback)")
+    parser.add_argument("--codex", default=os.environ.get("CODEX_BIN") or "codex",
+                        help="Codex CLI path (default: codex on PATH)")
     parser.add_argument("--cursor-agent", default=os.environ.get("CURSOR_AGENT_BIN") or "",
                         help="Cursor CLI path (default: cursor-agent or agent on PATH, then ~/.local/bin)")
     parser.add_argument("--cursor-model", default=os.environ.get("PM_SCHED_CURSOR_MODEL") or "",
@@ -426,18 +495,20 @@ def main(argv=None):
         print(f"Unknown task '{args.task}'. Known: {', '.join([*TASKS, *SCRIPT_TASKS])}", file=sys.stderr)
         return 2
     prompts = TASKS[args.task]
-    order = engine_order(args.engine)
+    binaries = {"claude": args.claude, "codex": args.codex, "cursor": args.cursor_agent or find_cursor_agent()}
+    order = engine_order(args.engine, binaries)
     if order is None:
         print(f"Unknown engine. Known: {', '.join(ENGINES)}, auto", file=sys.stderr)
         return 2
     engine = order[0]
-    binaries = {"claude": args.claude, "cursor": args.cursor_agent or find_cursor_agent()}
     binary = binaries[engine]
 
     def command_for(prompt, which=None):
         which = which or engine
         if which == "cursor":
             return build_cursor_command(binaries["cursor"], prompt, args.cursor_model)
+        if which == "codex":
+            return build_codex_command(binaries["codex"], prompt)
         return build_command(binaries["claude"], prompt, args.task)
 
     if args.dry_run:
@@ -459,8 +530,11 @@ def main(argv=None):
     if args.if_new_inbox and not inbox_has_new():
         log_row(args.task, "skipped-nothing-new")
         return 0
+    if args.if_checkback_due and not checkback_due():
+        log_row(args.task, "skipped-nothing-new", note="no ship-signal check-back is due")
+        return 0
     if shutil.which(binary) is None and not os.path.isfile(binary):
-        label = "claude" if engine == "claude" else "Cursor CLI (cursor-agent)"
+        label = ENGINE_LABELS[engine]
         log_row(args.task, "failed", 127, 0, f"{label} not found on PATH")
         log_blocked(args.task, f"{label} command not found when the scheduler ran")
         return 1
@@ -516,13 +590,14 @@ def main(argv=None):
                     break
             worst = worst or result.returncode
             if result.returncode:
-                note = failure_note(prompt, result.returncode, result.stdout)
+                note = failure_note(prompt, result.returncode, result.stdout, used[-1] if used else engine)
                 log_blocked(args.task, note)
                 break
         if not worst and args.if_new_inbox:
             remember_inbox()
-        if len(order) > 1 and "cursor" in used:
-            why = "claude out of credits, fell back to cursor" if "claude" in used else "ran on cursor"
+        if len(order) > 1 and any(name != order[0] for name in used):
+            fell = [name for name in used if name != order[0]][-1]
+            why = f"{order[0]} out of credits, fell back to {fell}" if order[0] in used else f"ran on {fell}"
             note = f"engine: {'+'.join(used)} ({why})" + (f" | {note}" if note else "")
     finally:
         drop_lock()

@@ -1,4 +1,4 @@
-"""Claude Code runs the same output gates as Cursor (.claude/hooks/output_gates.py)."""
+"""Claude Code runs the shared output gates (.claude/hooks/output_gates.py over scripts/gates/common.py)."""
 import json
 import os
 from pathlib import Path
@@ -17,12 +17,11 @@ class ClaudeOutputGates(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        shutil.copytree(KIT / ".cursor" / "hooks", self.root / ".cursor" / "hooks",
-                        ignore=shutil.ignore_patterns("pm-identity.json", "dispatch-block.md", "__pycache__"))
+        shutil.copytree(KIT / "scripts" / "gates", self.root / "scripts" / "gates",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(KIT / ".claude" / "hooks", self.root / ".claude" / "hooks",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(KIT / ".claude" / "output-kinds.json", self.root / ".claude" / "output-kinds.json")
-        (self.root / "scripts").mkdir()
         for name in ("output_kinds.py", "check_voice.py"):
             shutil.copy(KIT / "scripts" / name, self.root / "scripts" / name)
         rules = self.root / "reference" / "context" / "product-rules.json"
@@ -54,6 +53,16 @@ class ClaudeOutputGates(unittest.TestCase):
         p = self.write(DRAFT, "# Update\n\nWidget launched this week.\n")
         self.assertEqual(p.returncode, 2)
         self.assertIn("Never announce Widget", p.stderr)
+
+    def test_wrong_name_is_flagged_from_the_label_alone(self):
+        """The check reads the "PM: <name>" label, so rewording the prose around it for another role cannot switch it off."""
+        (self.root / ".claude" / "identity.json").write_text(json.dumps({"name": "Pat Example"}))
+        for line in ("PM: Sam Other.", "PM (Sam Other)."):
+            with self.subTest(line=line):
+                p = self.write(DRAFT, f"# Update\n\n{line}\n")
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("wrong PM name", p.stderr)
+        self.assertEqual(self.write(DRAFT, "# Update\n\nPM: Pat Example.\n").returncode, 0)
 
     def test_clean_write_passes(self):
         self.assertEqual(self.write(DRAFT, "# Update\n\nShips in March.\n").returncode, 0)

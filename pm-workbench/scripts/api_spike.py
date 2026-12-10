@@ -123,7 +123,7 @@ Fill in contract.json:
                        (a list value means "contains all"). The stub answers the matching variant and refuses a
                        request that matches none; a scenario step names the one it expects with `expect_variant`.
                        The endpoint reaches level 2 only when every variant has a passing step and real row fields.
-  response.example     invented values only, never real customer or merchant data
+  response.example     invented values only, never real customer data
 Fill in scenarios.json: the product flow, each field it needs (expect_fields), and the failure states
 (inject: 401/403/404/429/500...), then run `verify`.
 """

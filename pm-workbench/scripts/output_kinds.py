@@ -330,7 +330,7 @@ def web_search_problems(path: Path) -> list[str]:
     elif "forum" not in combined_kinds and not (forum_blocked and "research" in combined_kinds):
         problems.append(
             "Problems/Users axes include no community, forum, or support-thread URLs; "
-            "search merchant/user forums in addition to headline benchmarks (or note blocked forum queries under ## BLOCKED / UNVERIFIED)"
+            "search customer and user forums in addition to headline benchmarks (or note blocked forum queries under ## BLOCKED / UNVERIFIED)"
         )
 
     if users_in_scope:

@@ -230,3 +230,38 @@ try:
         print(f" - {_label}: {'n/a' if _m[_key] is None else _m[_key]}")
 except Exception as _e:
     print(f"\n## Metrics unavailable: {_e}")
+
+# Weekly job only (run_scheduled.py workbench-health passes --rotate-if-needed): archive old, finished register rows
+# when a register passes a size or age threshold. A manual run of this report never writes.
+import sys as _argv
+if '--rotate-if-needed' in _argv.argv[1:]:
+    try:
+        _argv.path.insert(0, os.path.join(root, 'scripts'))
+        import rotate_registers as _rr
+        _today = datetime.date.today()
+        _moved = _rr.rotate(_rr.Path(root), 6, _today, auto=True)
+        print("\n## Register rotation")
+        if not any(_r['moved'] for _r in _moved):
+            print(" - Nothing moved: no register has enough old, finished rows to pass its threshold.")
+        for _r in _moved:
+            if _r['moved']:
+                print(f" - {_r['register']}: moved {_r['moved']} of {_r['eligible']} old, finished rows to archive/registers/")
+        _note = _rr.write_note(_rr.Path(root), _moved, 6, _today)
+        if _note:
+            print(f"wrote {_note}")
+    except Exception as _e:
+        print(f"\n## Register rotation failed: {_e}")
+
+    # First weekly run of a month: score the logged kit changes (before/after windows). It replaces the separate
+    # monthly-review job's kit-change question; the monthly-review workflow stays for a person to ask for by name.
+    try:
+        import glob as _glob
+        _month = _today.strftime('%Y-%m')
+        _ledger = os.path.join(root, 'state', 'kit-changes.csv')
+        if os.path.isfile(_ledger) and not _glob.glob(os.path.join(root, 'outputs', 'monthly', f'{_month}-*-kit-change-impact.md')):
+            import kit_change_impact as _kci
+            _text_args = ['report', '--root', root]
+            print("\n## Kit change impact (first run this month)")
+            _kci.main(_text_args)
+    except Exception as _e:
+        print(f"\n## Kit change impact failed: {_e}")

@@ -41,6 +41,7 @@ class WrapperBase(unittest.TestCase):
         env["HOME"] = str(self.root)
         env.pop("ANTHROPIC_BASE_URL", None)
         env.pop("PM_SCHED_ENGINE", None)
+        env["CODEX_BIN"] = "/nonexistent/codex"  # a real Codex on the test machine must never be picked up
         env.update(extra_env or {})
         return subprocess.run([sys.executable, str(self.root / "scripts" / "run_scheduled.py"), *args,
                                "--claude", str(self.fake)], cwd=self.root, env=env, text=True,
@@ -149,6 +150,15 @@ class WrapperTests(WrapperBase):
         self.run_task("inbox-watch", "--if-new-inbox")
         self.assertEqual(len(self.calls()), 4)
 
+    def test_if_checkback_due_runs_only_when_a_check_back_is_listed(self):
+        self.run_task("ship-signal-due", "--if-checkback-due")
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.log()[-1]["status"], "skipped-nothing-new")
+        write(self.root / "state" / "ship-checkbacks.json", '{"due": [{"initiative": "INIT-001"}]}')
+        self.run_task("ship-signal-due", "--if-checkback-due")
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("/report ship-signal", self.calls()[0])
+
     def test_if_new_inbox_ignores_dotfiles(self):
         write(self.root / "inbox" / ".DS_Store", "x")
         self.run_task("inbox-watch", "--if-new-inbox")
@@ -177,6 +187,7 @@ class WrapperTests(WrapperBase):
         env = os.environ.copy()
         env["HOME"] = str(self.root)
         env.pop("PM_SCHED_ENGINE", None)
+        env["CODEX_BIN"] = "/nonexistent/codex"
         missing = subprocess.run([sys.executable, str(self.root / "scripts" / "run_scheduled.py"), "daily-brief",
                                   "--claude", "definitely-not-installed"], cwd=self.root, env=env, text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
@@ -399,6 +410,66 @@ class EngineFallbackTests(WrapperBase):
         self.assertEqual(self.log()[-1]["status"], "failed")
 
 
+class EngineListTests(WrapperBase):
+    """The engine order comes from ~/.pm-workbench/scheduler-engines; Cursor is one option among several."""
+
+    def setUp(self):
+        super().setUp()
+        self.codex = self.root / "fake_codex.py"
+        write(self.codex, "#!/usr/bin/env python3\nimport os, sys\n"
+              "open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codex_calls.txt'), 'a')"
+              ".write(' '.join(sys.argv[1:4]) + '\\n')\n")
+        self.codex.chmod(self.codex.stat().st_mode | stat.S_IEXEC)
+        self.credit = "#!/usr/bin/env python3\nimport sys\nprint('ActionRequiredError: monthly usage limit')\nsys.exit(1)\n"
+        self.env = {"CODEX_BIN": str(self.codex)}
+
+    def test_codex_is_the_default_fallback_when_installed(self):
+        write(self.fake, self.credit)
+        result = self.run_task("daily-brief", "--no-probe", extra_env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("fell back to codex", self.log()[-1]["note"])
+        self.assertEqual((self.root / "codex_calls.txt").read_text().strip(), "exec --sandbox workspace-write")
+
+    def test_claude_alone_when_no_fallback_is_installed(self):
+        write(self.fake, self.credit)
+        self.run_task("daily-brief", "--no-probe", extra_env={"CURSOR_AGENT_BIN": "/nonexistent/cursor-agent"})
+        self.assertEqual(self.log()[-1]["status"], "failed")
+
+    def test_list_file_sets_the_order(self):
+        write(self.root / ".pm-workbench" / "scheduler-engines", "# order\ncodex, claude\n")
+        out = self.run_task("daily-brief", "--dry-run", extra_env=self.env).stdout
+        self.assertTrue(out.startswith(str(self.codex) + " exec"), out)
+
+    def test_list_file_can_drop_cursor_and_codex_entirely(self):
+        write(self.root / ".pm-workbench" / "scheduler-engines", "claude\n")
+        write(self.fake, self.credit)
+        self.run_task("daily-brief", "--no-probe", extra_env=self.env)
+        self.assertFalse((self.root / "codex_calls.txt").exists())
+
+    def test_unknown_engine_in_the_list_is_refused(self):
+        write(self.root / ".pm-workbench" / "scheduler-engines", "claude\nmystery\n")
+        result = self.run_task("daily-brief", "--dry-run", extra_env=self.env)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Unknown engine", result.stderr)
+
+    def test_flag_beats_the_list(self):
+        write(self.root / ".pm-workbench" / "scheduler-engines", "codex\n")
+        out = self.run_task("daily-brief", "--dry-run", "--engine", "claude", extra_env=self.env).stdout
+        self.assertTrue(out.startswith(str(self.fake)), out)
+
+    def test_codex_dry_run_flags(self):
+        out = self.run_task("todo-sweep", "--dry-run", "--engine", "codex", extra_env=self.env).stdout
+        for text in ("exec", "--sandbox workspace-write", "--cd", "rule 22", "never Deep",
+                     ".claude/commands/todo.md"):
+            self.assertIn(text, out)
+        self.assertNotIn("--permission-mode", out)
+
+    def test_sign_in_hint_names_the_engine(self):
+        write(self.codex, "#!/usr/bin/env python3\nimport sys\nprint('Error: Not logged in')\nsys.exit(1)\n")
+        self.run_task("daily-brief", "--no-probe", "--engine", "codex", extra_env=self.env)
+        self.assertIn("codex login", self.log()[-1]["note"])
+
+
 class ScriptTaskTests(WrapperBase):
     """Plan E: script tasks run a kit script with no model, same pause and logging, own lock, no cap."""
 
@@ -565,7 +636,7 @@ class InstallerTests(unittest.TestCase):
         import plistlib
         out = self.install("--dry-run", "--with-measurement").stdout
         chunks = [c for c in out.split("# ") if c.strip().startswith(str(self.home))]
-        self.assertEqual(len(chunks), 7)  # 3 daily jobs, 2 weekly script jobs, the weekly usage review, monthly insights
+        self.assertEqual(len(chunks), 9)  # 3 daily jobs, ship-detect and ship-signal-due, 2 weekly script jobs, the weekly usage review, monthly insights
         review = plistlib.loads([c for c in chunks if "usage-review.plist" in c][0].split("\n", 1)[1].encode())
         self.assertEqual(review["StartCalendarInterval"], {"Hour": 16, "Minute": 40, "Weekday": 5})
         self.assertIn("usage-review", review["ProgramArguments"])

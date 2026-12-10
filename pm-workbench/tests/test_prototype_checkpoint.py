@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests for prototype_checkpoint.py."""
+import os
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,11 @@ class PrototypeCheckpointTests(unittest.TestCase):
         r1 = self.run_script("--path", str(self.proto), "--label", "after-scaffold")
         self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
         (self.proto / "index.html").write_text("<h1>v2</h1>\n", encoding="utf-8")
+        shot = self.proto / "qa-screenshots" / "layout-1400.png"  # after-qa needs a screenshot newer than the source
+        shot.parent.mkdir()
+        shot.write_bytes(b"\x89PNG")
+        later = (self.proto / "index.html").stat().st_mtime + 30
+        os.utime(shot, (later, later))
         r2 = self.run_script("--path", str(self.proto), "--label", "after-qa")
         self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
         log = self.tmp / "logs" / "prototype-checkpoints" / "demo.md"

@@ -126,9 +126,9 @@ def summarize(since):
         parts.append(f"{task} " + ", ".join(bits))
     failures = sum(1 for r in rows if r.get("status") == "failed")
     head = f"{failures} failed run(s)" if failures else "no failures"
-    fell = [r for r in rows if "fell back to cursor" in (r.get("note") or "") or "ran on cursor" in (r.get("note") or "")]
-    engine = (f"engine: Claude first; {len(fell)} run(s) used Cursor (last {fell[-1].get('date')} {fell[-1].get('time')[:5]})"
-              if fell else "engine: Claude first, no Cursor fallback needed")
+    fell = [r for r in rows if "fell back to " in (r.get("note") or "") or "ran on " in (r.get("note") or "")]
+    engine = (f"engine: Claude first; {len(fell)} run(s) used a fallback engine (last {fell[-1].get('date')} {fell[-1].get('time')[:5]})"
+              if fell else "engine: Claude first, no fallback needed")
     return f"{head}. " + "; ".join(parts) + f". {engine}"
 
 
@@ -201,6 +201,16 @@ def review_overdue():
     return ""
 
 
+def ship_notice():
+    """Likely ships and due ship-signal check-backs, from scripts/ship_detect.py's state files. Empty when none."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        import ship_detect
+        return " ".join(ship_detect.notice_lines(ROOT))
+    except Exception:
+        return ""
+
+
 def notice_line(state):
     last = state.get("last_shown")
     try:
@@ -213,7 +223,7 @@ def notice_line(state):
     else:
         label = f"Scheduled jobs since your last chat ({since.strftime('%b %d %H:%M')})"
     summary = summarize(since)
-    late = " ".join(x for x in (review_overdue(), insights_overdue()) if x)
+    late = " ".join(x for x in (review_overdue(), insights_overdue(), ship_notice()) if x)
     tail = f" {late}" if late else ""
     if summary == "no scheduled runs since last chat":
         return "Scheduled jobs: no scheduled runs since last chat." + tail

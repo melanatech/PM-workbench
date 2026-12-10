@@ -8,6 +8,9 @@ import unittest
 from pathlib import Path
 
 MODULE = Path(__file__).resolve().parents[2] / "session-memory"
+if not MODULE.is_dir():
+    # A tree built from this kit has no sibling session-memory folder (see test_session_memory.py).
+    raise unittest.SkipTest(f"no sibling session-memory folder at {MODULE}")
 sys.path.insert(0, str(MODULE))
 sys.path.insert(0, str(MODULE / "hooks"))
 import migrate_keys as mk  # noqa: E402

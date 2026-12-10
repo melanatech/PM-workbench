@@ -91,8 +91,8 @@ class RoutingIsEnforced(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_plugin_agent_with_no_model_must_be_given_one(self):
-        self.blocked({"prompt": "x", "subagent_type": "fullstory:session-context"})
-        self.allowed({"prompt": "x", "subagent_type": "fullstory:session-context", "model": "haiku"})
+        self.blocked({"prompt": "x", "subagent_type": "someplugin:reader"})
+        self.allowed({"prompt": "x", "subagent_type": "someplugin:reader", "model": "haiku"})
 
     def test_workflow_runner_must_use_the_routes_json_model(self):
         self.blocked({"prompt": "Run .claude/workflows/daily-brief.md", "subagent_type": "workflow-runner", "model": "sonnet"})

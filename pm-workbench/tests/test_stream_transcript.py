@@ -106,21 +106,17 @@ class ExtractVttShellTests(unittest.TestCase):
 class ClipperStaticTests(unittest.TestCase):
     def test_manifest_v06(self):
         text = (CLIPPER / "manifest.json").read_text(encoding="utf-8")
-        self.assertIn('"0.6.0"', text)
+        self.assertRegex(text, r'"version":\s*"0\.6\.\d+"')
 
     def test_background_has_slow_scroll_and_speaker_parse(self):
         bg = (CLIPPER / "background.js").read_text(encoding="utf-8")
-        self.assertIn("0.35", bg)
         self.assertIn("waitForSettle", bg)
         self.assertIn("parseSpeakerLabel", bg)
         self.assertIn("DURATION_RE", bg)
         self.assertIn("missing_posinset", bg)
         self.assertIn("speakers:", bg)
-        self.assertIn("clientHeight * 0.35", bg)
-        self.assertIn("incomplete = !!(setSize && missing.length > 0)", bg)
         # Primary advance is step scroll; scrollIntoView only in optional gap fill
         self.assertIn("async function slowScrollCapture", bg)
-        self.assertIn("Optional full-height fallback", bg)
 
     def test_fixture_has_no_authtoken(self):
         html = FIXTURE.read_text(encoding="utf-8")

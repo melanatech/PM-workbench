@@ -16,12 +16,19 @@ state/usage-review/<date>-codex-insights.json) so the review can link it.
   python3 scripts/editor_insights.py --force          # run even if this month's report exists
   python3 scripts/editor_insights.py --dry-run        # print the commands
 Exit 1 when every editor that was attempted failed.
+
+Extra monthly jobs: reference/context/monthly-jobs.json (copy reference/context/monthly-jobs.example.json) is a list
+of {"name": ..., "command": ...}. Each command runs from the workspace after the Claude and Codex steps, unless
+--only is given. A job that fails prints one line and does not change the exit code. This is how a company layer
+adds a monthly step without editing the kit's job list.
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -100,6 +107,49 @@ def codex(now: dt.datetime, force: bool, dry: bool) -> tuple[bool, str]:
     return ok, note
 
 
+MONTHLY_JOBS = Path("reference") / "context" / "monthly-jobs.json"
+
+
+def load_monthly_jobs() -> tuple[list[dict], str]:
+    """The extra monthly jobs the workspace names: a JSON list of {"name": ..., "command": ...}. No file is no jobs."""
+    path = ROOT / MONTHLY_JOBS
+    if not path.is_file():
+        return [], ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [], f"monthly jobs: {MONTHLY_JOBS.as_posix()} is not valid JSON ({exc}); none run"
+    if isinstance(data, dict):
+        data = data.get("jobs", [])
+    jobs = [job for job in data if isinstance(job, dict) and job.get("name") and job.get("command")] if isinstance(data, list) else []
+    return jobs, ""
+
+
+def monthly_jobs(dry: bool) -> list[str]:
+    """Run each configured job after the editor steps. A failing job prints its line and never fails the run."""
+    jobs, problem = load_monthly_jobs()
+    notes = [problem] if problem else []
+    for job in jobs:
+        name, command = str(job["name"]), str(job["command"])
+        try:
+            argv = shlex.split(command)
+        except ValueError as exc:
+            notes.append(f"monthly job {name}: failed, the command does not parse ({exc})")
+            continue
+        if dry:
+            notes.append(f"monthly job {name}: {command}")
+            continue
+        try:
+            run = subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            notes.append(f"monthly job {name}: failed ({exc})")
+            continue
+        detail = (run.stdout or run.stderr).strip().splitlines()
+        tail = f" {detail[-1][:200]}" if detail else ""
+        notes.append(f"monthly job {name}: {'ok' if run.returncode == 0 else f'failed (exit {run.returncode})'}.{tail}")
+    return notes
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", choices=("claude", "codex"))
@@ -118,6 +168,9 @@ def main(argv=None) -> int:
         ok, note = fn(now, args.force, args.dry_run)
         results.append(ok)
         print(note)
+    if not args.only:
+        for note in monthly_jobs(args.dry_run):
+            print(note)
     return 0 if any(results) else 1
 
 

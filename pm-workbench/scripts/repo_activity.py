@@ -21,6 +21,7 @@ from pathlib import Path
 
 DEFAULT_WINDOW_DAYS = 14
 STALE_DAYS = 7
+STALE_CURSOR_DAYS = 30
 PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 OPEN_STATUSES = {"to do", "todo", "in progress"}
@@ -352,7 +353,11 @@ def _resolve_since(root: Path, since: str | None, today: date) -> tuple[str, str
             cursor = {}
         stamped = cursor.get("since") or ""
         if DATE_RE.fullmatch(stamped):
-            return stamped, "cursor"
+            # A cursor left behind by a job that stopped running would scan months of history. Treat one older
+            # than STALE_CURSOR_DAYS as reset: scan the default window and write a fresh cursor.
+            if (today - date.fromisoformat(stamped)).days <= STALE_CURSOR_DAYS:
+                return stamped, "cursor"
+            return (today - timedelta(days=DEFAULT_WINDOW_DAYS)).isoformat(), "default-14d (cursor was stale)"
     default = (today - timedelta(days=DEFAULT_WINDOW_DAYS)).isoformat()
     return default, "default-14d"
 

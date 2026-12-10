@@ -119,7 +119,10 @@ class CreateLiveWorkspaceTests(unittest.TestCase):
     def test_docs_mention_create_live_workspace_cli(self):
         new_user = (WORKBENCH / "NEW-USER-SETUP.md").read_text(encoding="utf-8")
         start = (WORKBENCH / "START HERE.md").read_text(encoding="utf-8")
-        readme = (WORKBENCH.parent / "README.md").read_text(encoding="utf-8")
+        parent_readme = WORKBENCH.parent / "README.md"
+        if not parent_readme.is_file():
+            self.skipTest("README.md is not beside the kit folder in this tree")
+        readme = parent_readme.read_text(encoding="utf-8")
         for text in (new_user, start, readme):
             self.assertIn("create_live_workspace.py", text)
         self.assertIn("--dev-links", new_user)

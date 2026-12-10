@@ -18,6 +18,11 @@ in Cursor the ``draft-reviewer`` subagent is the judge, and the stop hook
 requires it. ``--patterns-only`` lists phrase hints and always exits 0; it is
 never a voice verdict.
 
+The model routes run in order: the routes.json voice-check lane on the gateway, then Claude (`claude -p`, 45 s
+leash, VOICE_CHECK_CLAUDE_TIMEOUT), then Cursor's agent CLI (alt_model.ask_cursor) when Claude fails, times out or is
+out of budget. A route counts only when it returns a pass/fail JSON verdict. VOICE_CHECK_CURSOR=0 turns the Cursor
+route off. When every route fails the result is ``voice judge did not run`` and names each route's reason.
+
 Set CHECK_VOICE_REPLY to a JSON reply to skip the model (tests).
 Set CHECK_VOICE_DISABLE=1 to skip the check.
 """
@@ -199,6 +204,51 @@ class Verdict:
     hints: list[Note] = field(default_factory=list)
 
 
+# The one place that decides which files the voice judge runs on. It runs only on the documents the workbench
+# writes for a person to read: files under outputs/ and drafts/, the kit docs a person reads (HUMAN_FACING_NAMES),
+# and a file that declares `audience:` in its front matter. A known agent path always wins. Everything else is the
+# kit's own instructions and scaffolding and is skipped, not judged.
+HUMAN_FACING_ROOTS = ("outputs", "drafts")
+# Kit docs a person reads, judged by file name at any depth (unless the path is an agent path below).
+HUMAN_FACING_NAMES = frozenset({"readme.md", "getting-started.md", "benefits.md", "setup.md"})
+AGENT_FACING_DIRS = frozenset({".claude", ".claude-live", ".cursor", ".codex", ".opencode", ".agents",
+                               "company-staging"})
+AGENT_FACING_NAMES = frozenset({"skill.md", "agents.md", "claude.md", "claude.local.md", "routes.json",
+                                "tools.md", "starter-files.md"})
+AGENT_FACING_SUBPATHS = ("reference/templates/",)
+AGENT_LABEL = "agent-facing, not voice-checked"
+NOT_HUMAN_LABEL = "not a human-facing output, not voice-checked"
+
+
+def agent_facing_reason(relative: str, text: str = "", *also: str) -> str:
+    """Why the voice judge does not run on a file, or '' when it should.
+
+    ``relative`` is the workspace-relative path; ``also`` are other spellings of the same file (as typed, absolute),
+    since a symlinked folder can drop a name from the resolved one. The reason starts with AGENT_LABEL for a known
+    agent file (workflows, skills, rules, routing docs, TOOLS.md, starter-files.md, reference/templates/, company
+    staging) and with NOT_HUMAN_LABEL for any other path outside outputs/ and drafts/."""
+    spellings = [s.replace(os.sep, "/") for s in (relative, *also) if s]
+    for spelling in spellings:
+        parts = Path(spelling).parts
+        for part in parts[:-1]:
+            if part in AGENT_FACING_DIRS:
+                return f"{AGENT_LABEL} (it sits under {part}/)"
+        name = parts[-1].lower() if parts else ""
+        if name in AGENT_FACING_NAMES:
+            return f"{AGENT_LABEL} ({parts[-1]} is an instruction file)"
+        if name.endswith(".mdc"):
+            return f"{AGENT_LABEL} (a .mdc file is an agent rule)"
+        if any("/" + sub in "/" + spelling.lstrip("/") for sub in AGENT_FACING_SUBPATHS):
+            return f"{AGENT_LABEL} (it is a kit template)"
+    if any(Path(spelling).parts[:1] and Path(spelling).parts[0] in HUMAN_FACING_ROOTS for spelling in spellings):
+        return ""
+    if any(Path(spelling).name.lower() in HUMAN_FACING_NAMES for spelling in spellings):
+        return ""
+    if _audience(text):
+        return ""
+    return f"{NOT_HUMAN_LABEL} (it is not under outputs/ or drafts/)"
+
+
 def is_team_facing(relative: str, text: str = "") -> bool:
     rel = relative.replace(os.sep, "/").lstrip("./")
     if Path(rel).suffix.lower() not in TEXT_EXT:
@@ -368,7 +418,7 @@ def _parse(raw: str | None) -> Verdict:
         return Verdict(False, [], unavailable="the judge returned nothing")
     if raw.startswith(_UNAVAILABLE):
         reason = raw[len(_UNAVAILABLE):].strip() or "the judge returned nothing"
-        return Verdict(False, [], unavailable=reason[:300])
+        return Verdict(False, [], unavailable=reason[:420])
     match = re.search(r"\{.*\}", raw, re.S)
     if not match:
         return Verdict(False, [], unavailable="the judge did not return JSON")
@@ -376,6 +426,8 @@ def _parse(raw: str | None) -> Verdict:
         data = json.loads(match.group(0))
     except json.JSONDecodeError:
         return Verdict(False, [], unavailable="the judge returned unreadable JSON")
+    if not isinstance(data, dict) or "pass" not in data:
+        return Verdict(False, [], unavailable="the judge returned no verdict")
     if data.get("pass") is True:
         return Verdict(True, [])
     notes: list[Note] = []
@@ -419,45 +471,135 @@ def _ask_alt_model(prompt: str) -> str | None:
         model = alt_model.resolve(alt_model.lane_family(alt, task="voice-check"), "gateway", alt)
         if not model:
             return None
-        text, _ = alt_model.ask(model, prompt, system="Answer the prompt. Reply with JSON only.", max_tokens=4000)
+        text, _ = alt_model.ask(model, prompt, system="Answer the prompt. Reply with JSON only.", max_tokens=4000,
+                                timeout_s=_judge_timeout())
         return text if text and "{" in text else None
     except (Exception, SystemExit):  # any failure falls through to the Claude judge
         return None
 
 
+# A dead Claude budget hangs instead of erroring, so a judge call gets a short leash, then the Cursor route.
+CLAUDE_TIMEOUT_S = 45
+_CLAUDE_COOLDOWN_KEY = "claude-judge"
+_CLAUDE_COOLDOWN_S = 600
+_BUDGET_RE = re.compile(
+    r"budget|usage limit|hit your limit|limit reached|rate.?limit|quota|too many requests|overloaded|\b429\b|credit",
+    re.I,
+)
+
+
+def _judge_timeout() -> int:
+    try:
+        return max(1, int(os.environ.get("VOICE_CHECK_CLAUDE_TIMEOUT") or CLAUDE_TIMEOUT_S))
+    except ValueError:
+        return CLAUDE_TIMEOUT_S
+
+
+def _has_verdict(reply: str | None) -> bool:
+    """True when the reply holds a JSON object that answers pass or fail. Anything else is no verdict from that route."""
+    match = re.search(r"\{.*\}", reply or "", re.S)
+    if not match:
+        return False
+    try:
+        data = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return False
+    return isinstance(data, dict) and "pass" in data
+
+
+def _cooldown(action: str, reason: str = "") -> str:
+    """read ('' when none) or write the short cooldown that skips a route known to be out of budget."""
+    try:
+        import alt_model  # noqa: PLC0415
+
+        if action == "read":
+            return alt_model.read_cooldown(_CLAUDE_COOLDOWN_KEY)
+        alt_model.write_cooldown(_CLAUDE_COOLDOWN_KEY, reason, ttl_s=_CLAUDE_COOLDOWN_S)
+    except (Exception, SystemExit):
+        pass
+    return ""
+
+
+def _ask_claude(prompt: str) -> tuple[str | None, str]:
+    """(reply, "") on a verdict; (None, why) when the Claude route failed, timed out or ran out of budget."""
+    binary = _claude_bin()
+    if not binary:
+        return None, "claude CLI is not installed"
+    cooled = _cooldown("read")
+    if cooled:
+        return None, f"skipped, it failed a moment ago ({cooled})"
+    model = os.environ.get("VOICE_CHECK_MODEL", "sonnet")
+    env = {**os.environ, "SESSION_MEMORY_INTERNAL": "1"}
+    timeout = _judge_timeout()
+    try:
+        result = subprocess.run(
+            # A check answers one prompt. No tools, no project context, and not saved as a session.
+            [binary, "-p", prompt, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+             "--system-prompt", "Answer the prompt. Reply with JSON only.",
+             "--no-session-persistence", "--model", model, "--permission-mode", "dontAsk"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=_lean_cwd(),
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        why = f"claude gave no answer within {timeout} s (budget likely spent)"
+        _cooldown("write", why)
+        return None, why
+    except OSError as exc:
+        return None, (str(exc).strip().splitlines() or ["claude could not start"])[0][:300]
+    detail = (result.stdout or result.stderr or "").strip()
+    if result.returncode == 0 and _has_verdict(result.stdout):
+        return result.stdout, ""
+    if result.returncode == 0 and detail:
+        why = "claude replied without a verdict: " + detail.splitlines()[0][:200]
+    else:
+        why = detail.splitlines()[0][:300] if detail else f"claude exited {result.returncode} with no output"
+    if _BUDGET_RE.search(detail):
+        _cooldown("write", why)
+    return None, why
+
+
+def _ask_cursor(prompt: str) -> tuple[str | None, str]:
+    """The same judge prompt through Cursor's agent CLI (alt_model.ask_cursor). (None, "") when turned off."""
+    if os.environ.get("VOICE_CHECK_CURSOR") == "0":
+        return None, ""
+    try:
+        import alt_model  # noqa: PLC0415
+
+        alt = alt_model.load_alt()
+        reply = alt_model.ask_cursor(
+            alt_model.lane_family(alt, task="voice-check"), prompt,
+            system="Answer the prompt. Reply with JSON only.", alt=alt,
+        )
+    except (Exception, SystemExit) as exc:
+        return None, (str(exc).strip().splitlines() or [type(exc).__name__])[0][:300]
+    if _has_verdict(reply):
+        return reply, ""
+    return None, "cursor replied without a verdict: " + (reply.strip().splitlines() or ["nothing"])[0][:200]
+
+
 def ask_model(prompt: str) -> str | None:
+    """Judge routes in order: the routes.json lane on the gateway, Claude, then Cursor.
+
+    A route counts only when its reply holds a pass/fail JSON verdict; otherwise the next route is tried. When every
+    route fails the reply is the _UNAVAILABLE marker naming each one, which _parse turns into "did not run"."""
     if "CHECK_VOICE_REPLY" in os.environ:
         return os.environ.get("CHECK_VOICE_REPLY") or None
     alt_reply = _ask_alt_model(prompt)
     if alt_reply:
         return alt_reply
-    binary = _claude_bin()
-    claude_failure = ""
-    if binary:
-        model = os.environ.get("VOICE_CHECK_MODEL", "sonnet")
-        env = {**os.environ, "SESSION_MEMORY_INTERNAL": "1"}
-        try:
-            result = subprocess.run(
-                # A check answers one prompt. No tools, no project context, and not saved as a session.
-                [binary, "-p", prompt, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-                 "--system-prompt", "Answer the prompt. Reply with JSON only.",
-                 "--no-session-persistence", "--model", model, "--permission-mode", "dontAsk"],
-                capture_output=True,
-                text=True,
-                timeout=150,
-                cwd=_lean_cwd(),
-                env=env,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            claude_failure = str(exc).strip().splitlines()[0][:300]
-        else:
-            detail = (result.stdout or result.stderr or "").strip()
-            if result.returncode == 0 and detail:
-                return result.stdout
-            claude_failure = detail.splitlines()[0][:300] if detail else f"claude exited {result.returncode} with no output"
-    else:
-        claude_failure = "claude CLI is not installed"
-    return _UNAVAILABLE + claude_failure + " (in Cursor, dispatch the draft-reviewer subagent on the file for the voice judgment)"
+    failures = []
+    for name, route in (("claude", _ask_claude), ("cursor", _ask_cursor)):
+        reply, why = route(prompt)
+        if reply:
+            return reply
+        if why:
+            failures.append(f"{name}: {why}")
+    return (_UNAVAILABLE + "; ".join(failures)[:300]
+            + " (in Cursor, dispatch the draft-reviewer subagent on the file for the voice judgment)")
 
 
 DRAFT_OVERRIDE = (

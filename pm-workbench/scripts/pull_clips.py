@@ -9,6 +9,9 @@ Preferred path (no Full Disk Access): run from Claude Code via `/capture process
 (step 0) or ask Claude / Terminal to run `python3 scripts/pull_clips.py`. That uses your
 interactive session's access to Downloads.
 
+WSL2: Chrome or Edge on Windows saves clips to C:\\Users\\<you>\\Downloads, which WSL2 mounts at
+/mnt/c/Users/<you>/Downloads. This script also looks there (read-only listing) when it runs under WSL2.
+
 Optional: scripts/install_clip_watcher.sh (LaunchAgent). On macOS the background job often
 needs Full Disk Access for /usr/bin/python3 — only install that if you want auto-move
 without opening Claude.
@@ -53,12 +56,52 @@ def _should_skip_name(name: str) -> bool:
     return any(lower.endswith(suf) for suf in SKIP_SUFFIXES)
 
 
-def clip_sources():
+WSL_USERS_ROOT = "/mnt/c/Users"
+# Windows profile folders that are not a person's account.
+WSL_SKIP_USERS = frozenset({"public", "default", "default user", "all users"})
+
+
+def is_wsl(environ=None, proc_version_path="/proc/version"):
+    """True under WSL2: WSL_DISTRO_NAME is set, or /proc/version names Microsoft."""
+    env = os.environ if environ is None else environ
+    if env.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        with open(proc_version_path, encoding="utf-8", errors="ignore") as handle:
+            return "microsoft" in handle.read().lower()
+    except OSError:
+        return False
+
+
+def wsl_windows_download_sources(users_root=WSL_USERS_ROOT):
+    """Read-only discovery of <users_root>/<winuser>/Downloads/pm-workbench-inbox.
+
+    Chrome and Edge on Windows save clips under the Windows user's Downloads folder,
+    which WSL2 mounts under /mnt/c/Users. Only lists directory names; never writes.
+    """
+    try:
+        names = sorted(os.listdir(users_root))
+    except OSError:
+        return []
+    sources = []
+    for name in names:
+        if name.lower() in WSL_SKIP_USERS:
+            continue
+        downloads = os.path.join(users_root, name, "Downloads")
+        if os.path.isdir(downloads):
+            sources.append(os.path.join(downloads, "pm-workbench-inbox"))
+    return sources
+
+
+def clip_sources(environ=None, proc_version_path="/proc/version", users_root=WSL_USERS_ROOT):
     home = os.path.expanduser("~")
-    return [
+    sources = [
         os.path.join(home, "Downloads", "pm-workbench-inbox"),
         os.path.join(home, "OneDrive", "Downloads", "pm-workbench-inbox"),
     ]
+    if is_wsl(environ, proc_version_path):
+        sources.extend(wsl_windows_download_sources(users_root))
+    return sources
 
 
 def _is_ephemeral_path(path: str) -> bool:
@@ -147,7 +190,7 @@ def _notify_macos(message: str) -> None:
 def pull_clips(live_root, *, dry_run=False):
     src = next((c for c in clip_sources() if os.path.isdir(c)), None)
     if not src:
-        return 0, "no clips folder found (expected ~/Downloads/pm-workbench-inbox/)"
+        return 0, "no clips folder found (expected ~/Downloads/pm-workbench-inbox/, or /mnt/c/Users/<you>/Downloads/pm-workbench-inbox/ under WSL2)"
 
     try:
         categories = sorted(os.listdir(src))

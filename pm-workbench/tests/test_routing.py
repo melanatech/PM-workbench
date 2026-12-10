@@ -27,6 +27,15 @@ SKILL_ONLY = {"source-scout"}
 MODELS = {"haiku", "sonnet", "opus"}
 
 
+def read_parent_file(*parts):
+    """A file that sits beside the kit folder in the public repo (the course page). A tree built from this kit
+    has no such file, so the test that needs it skips."""
+    path = WORKBENCH.parent.joinpath(*parts)
+    if not path.is_file():
+        raise unittest.SkipTest(f"{'/'.join(parts)} is not beside the kit folder in this tree")
+    return path.read_text(encoding="utf-8")
+
+
 def clusters():
     return json.loads(ROUTES.read_text(encoding="utf-8"))["clusters"]
 
@@ -334,7 +343,7 @@ class RoutesTableTests(unittest.TestCase):
         self.assertIn("quality checklist", closeout)
 
     def test_course_catalog_shows_the_full_router_invocation_for_every_workflow(self):
-        course = (WORKBENCH.parent / "docs" / "index.html").read_text(encoding="utf-8")
+        course = read_parent_file("docs", "index.html")
         start = course.index("help:{cmd:'/'")
         end = course.index("Plain language works too", start)
         catalog = course[start:end]
@@ -469,7 +478,7 @@ class HealthReportTests(unittest.TestCase):
 
 class DocsUseTheNewNamesTests(unittest.TestCase):
     def test_lesson_zero_explains_and_links_to_the_system_download(self):
-        course = (WORKBENCH.parent / "docs" / "index.html").read_text(encoding="utf-8")
+        course = read_parent_file("docs", "index.html")
         start = course.index("V.l0=`")
         end = course.index("V.l1=`", start)
         lesson_zero = course[start:end]
@@ -487,7 +496,7 @@ class DocsUseTheNewNamesTests(unittest.TestCase):
                 self.assertIn(text, lesson_zero)
 
     def test_course_teaches_pm_scope_and_jira_draft_rules(self):
-        course = (WORKBENCH.parent / "docs" / "index.html").read_text(encoding="utf-8")
+        course = read_parent_file("docs", "index.html")
         l2 = course[course.index("V.l2=`"):course.index("V.l3=`")]
         l4 = course[course.index("V.l4=`"):course.index("V.l5=`")]
         self.assertIn("Eng-only chores", l2)
@@ -656,3 +665,36 @@ class AltModelsTests(unittest.TestCase):
         for path in (WORKBENCH / ".claude" / "agents").glob("*.md"):
             model = frontmatter(path).get("model", "")
             self.assertIn(model, {"opus", "sonnet", "haiku", "inherit", ""}, f"{path.name}: model {model!r}")
+
+
+class RoutesWorkWithoutCursorKeysTests(unittest.TestCase):
+    """Cursor model keys in routes.json are optional: a build that drops them still routes and passes parity."""
+
+    def stripped(self):
+        data = json.loads(ROUTES.read_text(encoding="utf-8"))
+        data.pop("cursor_models", None)
+        data.pop("_cursor_models_note", None)
+        data.get("alt_models", {}).pop("cursor_effort_default", None)
+        data.get("alt_models", {}).pop("cursor_effort", None)
+        return data
+
+    def test_alt_model_resolves_without_cursor_effort_keys(self):
+        import alt_model
+        alt = self.stripped()["alt_models"]
+        self.assertEqual(alt_model.resolve("sol", "gateway", alt, ids=["gpt-5.6-sol", "gpt-5.5-sol"]), "gpt-5.6-sol")
+        self.assertEqual(alt_model.resolve("sol", "cursor", alt, ids=["gpt-5.6-sol-high"]), "gpt-5.6-sol-high")
+
+    def test_parity_check_ignores_missing_cursor_models_when_cursor_is_absent(self):
+        import check_ide_parity
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".claude" / "agents").mkdir(parents=True)
+            (root / ".claude" / "agents" / "sample-reviewer.md").write_text(
+                "---\nname: sample-reviewer\nmodel: sonnet\n---\nBody.\n", encoding="utf-8")
+            (root / ".codex" / "agents").mkdir(parents=True)
+            (root / ".codex" / "agents" / "sample-reviewer.toml").write_text('name = "x"\n', encoding="utf-8")
+            (root / ".claude" / "workflows").mkdir(parents=True)
+            (root / ".claude" / "workflows" / "routes.json").write_text(json.dumps(self.stripped()), encoding="utf-8")
+            missing, model_problems = check_ide_parity.agent_report(root)
+        self.assertEqual(missing, {"codex": [], "cursor": []})
+        self.assertEqual(model_problems, [])

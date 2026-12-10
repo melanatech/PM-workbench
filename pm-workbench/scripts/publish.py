@@ -53,7 +53,12 @@ NEEDS_INPUT_RE = re.compile(r"\[NEEDS INPUT[^\]]*\]", re.I)
 HYPOTHESIS_RE = re.compile(r"\[hypothesis(?::\s*([^\]]*))?\]", re.I)
 TRAINING_RE = re.compile(r"\[external::training\]", re.I)
 METRIC_RE = re.compile(r"\bmetric:([A-Za-z0-9][A-Za-z0-9_/-]{0,80})")
-USERS_RE = re.compile(r"/Users/[A-Za-z0-9_./\-]+")
+# A personal home-folder path: macOS /Users/<name>, Windows C:\Users\<name>, Linux and WSL /home/<name>.
+USERS_RE = re.compile(
+    r"[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9_.\-]+(?:[\\/][A-Za-z0-9_.\-]+)*[\\/]?"
+    r"|/Users/[A-Za-z0-9_./\-]+"
+    r"|(?<![\w.~:/@-])/home/[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_./\-]*)?"
+)
 FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?", re.S)
 _PATH_PREFIX = (
     r"(?:inbox|archive|outputs|registers|state|logs|learning|reference|"
@@ -152,6 +157,9 @@ def publish_file(
     draft = draft.resolve()
     root = root.resolve()
     raw = draft.read_text(encoding="utf-8")
+    if re.search(r"^> \*\*NOT READY TO SHARE:\*\*", raw, re.M):
+        raise PublishError("Publishing blocked: the draft is marked not ready to share. Fix what the banner says, "
+                           "then run `python3 scripts/share_guard.py clear-not-ready <draft>`.")
     placeholders = NEEDS_INPUT_RE.findall(raw)
     if placeholders:
         raise NeedsInputError(placeholders)
@@ -359,7 +367,7 @@ def classify_source(
         return _as_dashboard_source(target, date, access, metrics)
     if _is_upload(target, app):
         return _as_upload(target)
-    if _looks_like_workspace_path(target) or target.startswith("/Users/"):
+    if _looks_like_workspace_path(target) or _is_home_path(target):
         return _as_file(target, root)
     key = _lone_jira_key(target)
     if key:
@@ -437,8 +445,8 @@ def _as_dashboard_source(source: str, date: str, access: Access, metrics: list[d
 
 def _as_file(source: str, root: Path) -> Citation:
     path = source
-    if path.startswith("/Users/"):
-        name = Path(path).name
+    if _is_home_path(path):
+        name = Path(path.replace("\\", "/")).name
         if Path(name).suffix.lower() in UPLOAD_EXT:
             return Citation(f"Uploaded document: {name}")
         if not name:
@@ -463,7 +471,11 @@ def _is_upload(source: str, app: str) -> bool:
 
 
 def _looks_like_workspace_path(source: str) -> bool:
-    return _extract_workspace_path(source) is not None or source.startswith("/Users/")
+    return _extract_workspace_path(source) is not None or _is_home_path(source)
+
+
+def _is_home_path(source: str) -> bool:
+    return source.startswith("/Users/") or bool(USERS_RE.match(source))
 
 
 def _extract_workspace_path(source: str) -> str | None:

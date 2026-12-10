@@ -14,7 +14,12 @@ A pass records the file's path, sha256 and a timestamp in state/hooks/voice-chec
 The Cursor writing gate (.cursor/hooks/writing_gate.py) accepts the check only while the file's bytes still match
 that hash, so any later edit means running this again.
 
-Exit 0 every file passed; 1 a finding; 2 the judge could not run (nothing is recorded as a pass).
+The judge runs only on human-facing documents: files under outputs/ and drafts/, README.md, GETTING-STARTED.md,
+BENEFITS.md and SETUP.md at any depth, or a file with an `audience:` line in its front matter. Kit files (workflows, SKILL.md, rules, TOOLS.md, starter-files.md, reference/templates/, company
+staging) print "agent-facing, not voice-checked", and any other path prints "not a human-facing output". Both exit 0
+and record nothing, so they are neither a pass nor a fail. The rule is check_voice.agent_facing_reason.
+
+Exit 0 every file passed or was skipped as not human-facing; 1 a finding; 2 the judge could not run (nothing is recorded as a pass).
 Set CHECK_VOICE_REPLY to a JSON reply to skip the model (tests).
 """
 from __future__ import annotations
@@ -133,8 +138,14 @@ def check_one(root: Path, raw: str) -> int:
         rel = path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         rel = path.name
-    digest = file_digest(path)
+    # .claude/ is often a symlink into the kit, so resolve() can drop the folder name; test the path as typed too.
     text = path.read_text(encoding="utf-8", errors="replace")
+    skip = check_voice.agent_facing_reason(rel, text, os.path.relpath(path.absolute(), root), path.absolute().as_posix())
+    if skip:
+        # Not a pass and not a fail: nothing is recorded, so the writing gate never counts it as checked.
+        print(f"{rel}: {skip}. This is neither a pass nor a fail; nothing was recorded.")
+        return 0
+    digest = file_digest(path)
     findings = mechanical_findings(text, check_voice.product_names(root))
     if findings:
         record(root, rel, digest, "fail", "mechanical")

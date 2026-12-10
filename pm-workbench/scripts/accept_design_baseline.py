@@ -23,12 +23,12 @@ from pathlib import Path
 def _find_live_root(explicit: str | None) -> Path:
     if explicit:
         root = Path(explicit).expanduser().resolve()
-        if not (root / ".cursor" / "hooks" / "_common.py").is_file():
-            raise SystemExit(f"error: --root {root} has no .cursor/hooks/_common.py")
+        if not (root / "scripts" / "gates" / "common.py").is_file():
+            raise SystemExit(f"error: --root {root} has no scripts/gates/common.py")
         return root
     cwd = Path.cwd().resolve()
     for candidate in [cwd, *cwd.parents]:
-        if (candidate / ".cursor" / "hooks" / "_common.py").is_file():
+        if (candidate / "scripts" / "gates" / "common.py").is_file():
             return candidate
     raise SystemExit(
         "error: run from the live workspace (e.g. ~/pm-live) or pass --root"
@@ -45,9 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     root = _find_live_root(args.root)
-    hooks_dir = root / ".cursor" / "hooks"
-    sys.path.insert(0, str(hooks_dir))
-    from _common import (  # noqa: E402
+    sys.path.insert(0, str(root / "scripts"))
+    from gates.common import (  # noqa: E402
         log_decision,
         rel_to_root,
         write_design_baseline,

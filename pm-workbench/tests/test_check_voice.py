@@ -279,7 +279,10 @@ class JudgeTests(unittest.TestCase):
                 "print('{\"pass\": true}')\n"
             )
             fake.chmod(0o755)
-            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake), "VOICE_CHECK_ALT": "0"}):
+            # ALT_MODEL_NO_COOLDOWN: a real "claude-judge" cooldown in state/hooks (written when the live budget is
+            # spent) would skip the fake claude and leave argv.txt unwritten.
+            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake), "VOICE_CHECK_ALT": "0",
+                                              "VOICE_CHECK_CURSOR": "0", "ALT_MODEL_NO_COOLDOWN": "1"}):
                 for leaked in ("CHECK_VOICE_REPLY", "VOICE_CHECK_CWD"):
                     os.environ.pop(leaked, None)
                 self.assertIsNotNone(check_voice.ask_model("Judge this."))
@@ -301,7 +304,8 @@ class JudgeTests(unittest.TestCase):
                 "sys.exit(1)\n"
             )
             fake.chmod(0o755)
-            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake), "VOICE_CHECK_ALT": "0"}):
+            with mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake), "VOICE_CHECK_ALT": "0",
+                                              "VOICE_CHECK_CURSOR": "0", "ALT_MODEL_NO_COOLDOWN": "1"}):
                 os.environ.pop("CHECK_VOICE_REPLY", None)
                 raw = check_voice.ask_model("Judge this.")
             verdict = check_voice._parse(raw)
@@ -346,7 +350,8 @@ class AltModelJudgeTests(unittest.TestCase):
             fake.write_text("#!/usr/bin/env python3\nprint('{\"pass\": false, \"notes\": []}')\n")
             fake.chmod(0o755)
             with mock.patch.object(alt_model, "resolve", side_effect=RuntimeError("down")), \
-                    mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake)}):
+                    mock.patch.dict(os.environ, {"VOICE_CHECK_CLAUDE": str(fake), "VOICE_CHECK_CURSOR": "0",
+                                                 "ALT_MODEL_NO_COOLDOWN": "1"}):
                 for var in ("CHECK_VOICE_REPLY", "VOICE_CHECK_MODEL", "VOICE_CHECK_ALT", "VOICE_CHECK_CWD"):
                     os.environ.pop(var, None)
                 self.assertIn("pass", check_voice.ask_model("Judge this."))
@@ -355,6 +360,216 @@ class AltModelJudgeTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VOICE_CHECK_MODEL": "sonnet"}):
             os.environ.pop("CHECK_VOICE_REPLY", None)
             self.assertIsNone(check_voice._ask_alt_model("Judge this."))
+
+
+class CursorFallbackTests(unittest.TestCase):
+    """Claude is the judge until it fails, times out or is out of budget; then the same prompt goes to Cursor."""
+
+    DRAFT = "We should ship the read-only connection for three reports.\n"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "drafts").mkdir()
+        (self.root / "drafts" / "plan.md").write_text(self.DRAFT, encoding="utf-8")
+
+    def _script(self, name, body):
+        path = self.root / name
+        path.write_text("#!/usr/bin/env python3\nimport sys, time\n" + body)
+        path.chmod(0o755)
+        return str(path)
+
+    def _claude(self, kind):
+        body = {
+            "budget": "print('API Error: 422 ExceededBudget: over budget')\nsys.exit(1)\n",
+            "hang": "time.sleep(30)\n",
+            "limit_text": "print(\"You've hit your limit. Resets 3pm.\")\n",
+            "pass": "print('{\"pass\": true}')\n",
+        }[kind]
+        return self._script("fake_claude.py", body)
+
+    def _cursor(self, reply=None):
+        """A fake agent CLI: lists a luna model, then answers with `reply` (or exits 1 when None)."""
+        answer = "sys.exit(1)\n" if reply is None else f"print({reply!r})\n"
+        return self._script(
+            "fake_agent.py",
+            "if '--list-models' in sys.argv:\n    print('gpt-5.6-luna-high - Luna')\n    sys.exit(0)\n"
+            "open(sys.argv[0] + '.called', 'w').write(sys.argv[-1])\n" + answer,
+        )
+
+    def _env(self, claude, agent):
+        env = {"VOICE_CHECK_CLAUDE": claude, "ALT_MODEL_AGENT": agent, "VOICE_CHECK_ALT": "0",
+               "ALT_MODEL_NO_COOLDOWN": "1", "VOICE_CHECK_CLAUDE_TIMEOUT": "1"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for var in ("CHECK_VOICE_REPLY", "CHECK_VOICE_DISABLE", "VOICE_CHECK_MODEL", "VOICE_CHECK_CURSOR"):
+            os.environ.pop(var, None)
+
+    def _marks(self):
+        path = self.root / "state" / "hooks" / "voice-checks.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+    def test_budget_error_uses_cursor_and_records_a_pass(self):
+        import voice_check
+        self._env(self._claude("budget"), self._cursor('{"pass": true}'))
+        self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 0)
+        mark = self._marks()["drafts/plan.md"]
+        self.assertEqual(mark["status"], "pass")
+        self.assertEqual(mark["hash"], voice_check.file_digest(self.root / "drafts" / "plan.md"))
+        self.assertIn("Judge this team-facing draft", (self.root / "fake_agent.py.called").read_text())
+
+    def test_a_hung_claude_times_out_fast_and_uses_cursor(self):
+        import time
+        import voice_check
+        self._env(self._claude("hang"), self._cursor('{"pass": true}'))
+        started = time.time()
+        self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 0)
+        self.assertLess(time.time() - started, 20)
+        self.assertEqual(self._marks()["drafts/plan.md"]["status"], "pass")
+
+    def test_a_limit_message_with_exit_zero_is_not_a_verdict(self):
+        import voice_check
+        self._env(self._claude("limit_text"), self._cursor('{"pass": true}'))
+        self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 0)
+        self.assertEqual(self._marks()["drafts/plan.md"]["status"], "pass")
+
+    def test_a_cursor_fail_verdict_records_a_fail(self):
+        import voice_check
+        reply = '{"pass": false, "notes": [{"quote": "ship", "why": "memo"}]}'
+        self._env(self._claude("budget"), self._cursor(reply))
+        self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 1)
+        self.assertEqual(self._marks()["drafts/plan.md"]["status"], "fail")
+
+    def test_claude_used_first_and_cursor_not_called_when_it_answers(self):
+        import voice_check
+        self._env(self._claude("pass"), self._cursor('{"pass": false, "notes": []}'))
+        self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 0)
+        self.assertFalse((self.root / "fake_agent.py.called").exists())
+
+    def test_both_routes_failing_records_no_pass_and_names_both(self):
+        import voice_check
+        self._env(self._claude("budget"), self._cursor(None))
+        self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 2)
+        mark = self._marks()["drafts/plan.md"]
+        self.assertEqual(mark["status"], "unavailable")
+        self.assertIn("claude:", mark["note"])
+        self.assertIn("cursor:", mark["note"])
+        self.assertNotIn("pass", [m["status"] for m in self._marks().values()])
+
+    def test_cursor_reply_without_a_verdict_records_no_pass(self):
+        import voice_check
+        for reply in ("Sorry, I cannot help with that.", "{}", '{"ok": true}'):
+            with self.subTest(reply=reply):
+                self._env(self._claude("budget"), self._cursor(reply))
+                self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 2)
+                self.assertEqual(self._marks()["drafts/plan.md"]["status"], "unavailable")
+
+    def _killed_agent(self, then_reply=None):
+        """A fake agent CLI that SIGKILLs itself (as macOS does under memory pressure); from the second run it
+        answers with `then_reply` when given."""
+        answer = f"print({then_reply!r})\n" if then_reply else "os.kill(os.getpid(), 9)\n"
+        return self._script(
+            "fake_agent.py",
+            "import os\nif '--list-models' in sys.argv:\n    print('gpt-5.6-luna-high - Luna')\n    sys.exit(0)\n"
+            "marker = sys.argv[0] + '.ran'\nfirst = not os.path.exists(marker)\nopen(marker, 'w').write('x')\n"
+            "if first:\n    os.kill(os.getpid(), 9)\n" + answer,
+        )
+
+    def test_a_killed_cursor_run_is_retried_once_and_can_pass(self):
+        import alt_model
+        import voice_check
+        self._env(self._claude("budget"), self._killed_agent('{"pass": true}'))
+        with mock.patch.object(alt_model, "CURSOR_RETRY_PAUSE_S", 0):
+            self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 0)
+        self.assertEqual(self._marks()["drafts/plan.md"]["status"], "pass")
+
+    def test_a_cursor_run_killed_twice_names_the_signal_and_records_no_pass(self):
+        import alt_model
+        import voice_check
+        self._env(self._claude("budget"), self._killed_agent())
+        with mock.patch.object(alt_model, "CURSOR_RETRY_PAUSE_S", 0):
+            self.assertEqual(voice_check.check_one(self.root, "drafts/plan.md"), 2)
+        note = self._marks()["drafts/plan.md"]["note"]
+        self.assertEqual(self._marks()["drafts/plan.md"]["status"], "unavailable")
+        self.assertIn("SIGKILL", note)
+        self.assertNotIn("exited -9", note)
+
+    def test_agent_facing_files_are_skipped_with_no_record(self):
+        import voice_check
+        self._env(self._claude("pass"), self._cursor('{"pass": true}'))
+        for rel in (".claude/workflows/ship-signal.md", ".claude/skills/x/SKILL.md", "AGENTS.md",
+                    ".cursor/rules/x.mdc", "docs/SKILL.md", "TOOLS.md", "reference/context/starter-files.md",
+                    "reference/templates/ship-signal/readout.md", "reference/templates/ship-signal/baseline.md",
+                    "company-staging/ship-signal-distillery.md"):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.DRAFT, encoding="utf-8")
+            with self.subTest(rel=rel), mock.patch("builtins.print") as printed:
+                self.assertEqual(voice_check.check_one(self.root, rel), 0)
+                self.assertIn("agent-facing, not voice-checked", printed.call_args_list[0].args[0])
+        self.assertEqual(self._marks(), {})
+        self.assertFalse((self.root / "fake_agent.py.called").exists())
+
+    def test_agent_facing_check_survives_a_symlinked_claude_folder(self):
+        import voice_check
+        self._env(self._claude("pass"), self._cursor('{"pass": true}'))
+        with tempfile.TemporaryDirectory() as elsewhere:
+            (Path(elsewhere) / "workflows").mkdir()
+            (Path(elsewhere) / "workflows" / "flow.md").write_text(self.DRAFT, encoding="utf-8")
+            (self.root / ".claude").symlink_to(elsewhere)
+            with mock.patch("builtins.print") as printed:
+                self.assertEqual(voice_check.check_one(self.root, ".claude/workflows/flow.md"), 0)
+            self.assertIn("agent-facing, not voice-checked", printed.call_args_list[0].args[0])
+        self.assertEqual(self._marks(), {})
+
+    def test_any_other_path_is_not_a_human_facing_output_and_is_not_judged(self):
+        import voice_check
+        self._env(self._claude("pass"), self._cursor('{"pass": true}'))
+        for rel in ("notes/skills-overview.md", "learning/summary.md"):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.DRAFT, encoding="utf-8")
+            with self.subTest(rel=rel), mock.patch("builtins.print") as printed:
+                self.assertEqual(voice_check.check_one(self.root, rel), 0)
+                self.assertIn("not a human-facing output", printed.call_args_list[0].args[0])
+        self.assertEqual(self._marks(), {})
+        self.assertFalse((self.root / "fake_agent.py.called").exists())
+
+    def test_getting_started_is_judged_and_tools_is_skipped(self):
+        import voice_check
+        self._env(self._claude("pass"), self._cursor('{"pass": true}'))
+        for rel in ("GETTING-STARTED.md", "TOOLS.md"):
+            (self.root / rel).write_text(self.DRAFT, encoding="utf-8")
+        self.assertEqual(voice_check.check_one(self.root, "GETTING-STARTED.md"), 0)
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(voice_check.check_one(self.root, "TOOLS.md"), 0)
+        self.assertIn("agent-facing, not voice-checked", printed.call_args_list[0].args[0])
+        self.assertEqual(list(self._marks()), ["GETTING-STARTED.md"])
+        self.assertEqual(self._marks()["GETTING-STARTED.md"]["status"], "pass")
+
+    def test_outputs_drafts_and_audience_files_are_judged(self):
+        for rel in ("drafts/plan.md", "outputs/prds/x/prd.md", "outputs/weekly/2026-12-09/update.md"):
+            with self.subTest(rel=rel):
+                self.assertEqual(check_voice.agent_facing_reason(rel), "")
+        self.assertEqual(check_voice.agent_facing_reason("notes/x.md", "audience: team\n\nText"), "")
+        for rel in ("GETTING-STARTED.md", "README.md", "docs/guides/BENEFITS.md", "kit/SETUP.md"):
+            with self.subTest(rel=rel):
+                self.assertEqual(check_voice.agent_facing_reason(rel), "")
+        self.assertIn("agent-facing", check_voice.agent_facing_reason("TOOLS.md"))
+        # An agent path wins over a human-facing file name.
+        self.assertIn("agent-facing", check_voice.agent_facing_reason(".claude/skills/x/README.md"))
+        self.assertIn("agent-facing", check_voice.agent_facing_reason("reference/templates/ship-signal/README.md"))
+        # A kit path wins over an audience line: a template is never judged.
+        self.assertIn("agent-facing", check_voice.agent_facing_reason(
+            "reference/templates/ship-signal/readout.md", "audience: team\n"))
+
+    def test_a_reply_with_no_pass_key_is_unavailable_not_a_verdict(self):
+        for raw in ('{}', '{"notes": []}'):
+            verdict = check_voice._parse(raw)
+            self.assertFalse(verdict.ok)
+            self.assertIn("no verdict", verdict.unavailable)
 
 
 class PatternsOnlyCliAndHookStatusTests(unittest.TestCase):
@@ -389,13 +604,13 @@ class PatternsOnlyCliAndHookStatusTests(unittest.TestCase):
             self.assertNotIn("voice check passed:", line)
 
     def test_hook_records_phrase_pass_not_pass(self):
-        # Live Cursor hooks live under the workspace .cursor/ (not always the kit).
+        # The shared gate library.
         import importlib.util
 
-        common_path = Path.cwd() / ".cursor" / "hooks" / "_common.py"
+        common_path = KIT / "scripts" / "gates" / "common.py"
         if not common_path.is_file():
-            self.skipTest("workspace .cursor/hooks/_common.py not present")
-        spec = importlib.util.spec_from_file_location("cursor_hooks_common", common_path)
+            self.skipTest("scripts/gates/common.py not present")
+        spec = importlib.util.spec_from_file_location("gates_common", common_path)
         self.assertIsNotNone(spec and spec.loader)
         hooks = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hooks)

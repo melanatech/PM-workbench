@@ -59,7 +59,7 @@ REGISTER_HEADERS = {
     ),
     "initiatives.csv": (
         "id,name,stage,prd,prototype,experiment,launch,related_okr,"
-        "related_decisions,related_risks,last_updated,notes"
+        "related_decisions,related_risks,last_updated,notes,ship_date,ramp_log,check_back"
     ),
     "evidence.csv": (
         "evidence_id,capture_date,source_date,source_app,source_url,account,"

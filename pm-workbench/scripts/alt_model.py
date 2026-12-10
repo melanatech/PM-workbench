@@ -188,7 +188,8 @@ def prices(creds=None) -> dict:
     return {}
 
 
-def ask(model: str, prompt: str, system: str = "", max_tokens: int = 4000, creds=None, root: Path | None = None) -> tuple[str, dict]:
+def ask(model: str, prompt: str, system: str = "", max_tokens: int = 4000, creds=None, root: Path | None = None,
+        timeout_s: int = 300) -> tuple[str, dict]:
     if "ALT_MODEL_FAKE_REPLY" in os.environ:
         return os.environ["ALT_MODEL_FAKE_REPLY"], {"input_tokens": 1, "output_tokens": 1}
     cooled = read_cooldown("gateway", root)
@@ -203,7 +204,7 @@ def ask(model: str, prompt: str, system: str = "", max_tokens: int = 4000, creds
         body["system"] = system
     req = urllib.request.Request(base + "/v1/messages", data=json.dumps(body).encode(), headers=_headers(key))
     try:
-        reply = json.load(urllib.request.urlopen(req, timeout=300))
+        reply = json.load(urllib.request.urlopen(req, timeout=timeout_s))
     except urllib.error.HTTPError as exc:
         detail = exc.read()[:200]
         msg = f"gateway {exc.code}: {detail!r}"
@@ -211,9 +212,69 @@ def ask(model: str, prompt: str, system: str = "", max_tokens: int = 4000, creds
             write_cooldown("gateway", msg, root, ttl_s=3600)
         raise RuntimeError(msg) from exc
     except (OSError, ValueError) as exc:
-        raise RuntimeError(str(exc)) from exc
+        if isinstance(exc, TimeoutError):  # a gateway that hangs is skipped for a few minutes, not retried on every call
+            write_cooldown("gateway", f"gateway timed out after {timeout_s} s", root, ttl_s=600)
+        raise RuntimeError(str(exc) or type(exc).__name__) from exc
     text = "".join(b.get("text", "") for b in reply.get("content", []) if b.get("type") == "text")
     return text, reply.get("usage", {})
+
+
+CURSOR_ASK_TIMEOUT_S = 120
+CURSOR_RETRY_PAUSE_S = 5
+
+
+def ask_cursor(family: str, prompt: str, system: str = "", timeout_s: int = CURSOR_ASK_TIMEOUT_S,
+               alt: dict | None = None) -> str:
+    """One prompt through Cursor's agent CLI, the route `search` uses: newest Cursor model of `family`, read-only ask mode,
+    an empty temp directory, no saved chat. Returns the reply text; raises RuntimeError when the CLI is missing, lists no
+    model of that family, times out, exits non-zero or answers nothing."""
+    binary = agent_binary()
+    if not binary:
+        raise RuntimeError("Cursor's agent CLI is not installed")
+    if family.startswith("claude:"):
+        raise RuntimeError(f"{family} is a Claude lane; Cursor has no route for it")
+    alt = alt or load_alt()
+    model = resolve(family, "cursor", alt)
+    if not model:
+        raise RuntimeError(f"Cursor lists no {family} model")
+    full = (system.strip() + "\n\n" if system.strip() else "") + prompt
+    failure = ""
+    for attempt in range(2):
+        # One retry, only when something outside the CLI killed it (a negative return code is a signal).
+        # macOS sends SIGKILL (-9) to processes when it runs out of memory, which happens when several agent
+        # runs share the machine; the second try lands after that pressure has eased.
+        if attempt:
+            time.sleep(CURSOR_RETRY_PAUSE_S)
+        work = tempfile.mkdtemp(prefix="alt-ask-")
+        started = time.time()
+        try:
+            proc = subprocess.Popen([binary, "-p", "--mode", "ask", "--trust", "--sandbox", "enabled", "--model", model,
+                                     "--output-format", "text", full], cwd=work, text=True, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            try:
+                out, err = proc.communicate(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                proc.communicate()
+                raise RuntimeError(f"Cursor agent gave no answer within {timeout_s} s") from None
+        except OSError as exc:
+            raise RuntimeError(f"Cursor agent could not start: {exc}") from exc
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        if proc.returncode and proc.returncode < 0:
+            name = signal.Signals(-proc.returncode).name if -proc.returncode in signal.valid_signals() else str(-proc.returncode)
+            failure = (f"Cursor agent was killed by {name} after {round(time.time() - started)} s, by something outside "
+                       "this script (macOS ends processes when the machine runs out of memory; other agent runs "
+                       "on the machine can cause it)")
+            continue
+        if proc.returncode or not out.strip():
+            detail = (err or out or "").strip().splitlines()
+            raise RuntimeError(f"Cursor agent exited {proc.returncode}: {detail[0][:200] if detail else 'no output'}")
+        return out
+    raise RuntimeError(failure + "; retried once")
 
 
 # ---------------------------------------------------------------- web research on the web-search lane

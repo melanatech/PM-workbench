@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import shutil
@@ -140,13 +141,14 @@ class BackfillTests(unittest.TestCase):
         (self.live / "state").mkdir()
         self.projects = self.tmp / "projects" / "-Users-test-pm-live"
         self.projects.mkdir(parents=True)
+        base = datetime.now(timezone.utc) - timedelta(days=1)  # inside --summary's 30-day window whenever the test runs
         _write_jsonl(
             self.projects / "sess-aaa.jsonl",
             [
                 {
                     "type": "user",
                     "uuid": "u1",
-                    "timestamp": "2026-10-10T12:00:00.000Z",
+                    "timestamp": (base + timedelta(seconds=0)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
                     "isMeta": False,
                     "isSidechain": False,
                     "entrypoint": "cli",
@@ -158,7 +160,7 @@ class BackfillTests(unittest.TestCase):
                 {
                     "type": "assistant",
                     "uuid": "a1",
-                    "timestamp": "2026-10-10T12:00:05.000Z",
+                    "timestamp": (base + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
                     "entrypoint": "cli",
                     "isSidechain": False,
                     "message": {
@@ -176,14 +178,14 @@ class BackfillTests(unittest.TestCase):
                 {
                     "type": "user",
                     "uuid": "u-meta",
-                    "timestamp": "2026-10-10T12:01:00.000Z",
+                    "timestamp": (base + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
                     "isMeta": True,
                     "message": {"role": "user", "content": "meta noise"},
                 },
                 {
                     "type": "assistant",
                     "uuid": "a-side",
-                    "timestamp": "2026-10-10T12:01:01.000Z",
+                    "timestamp": (base + timedelta(seconds=61)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
                     "isSidechain": True,
                     "message": {
                         "role": "assistant",

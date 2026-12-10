@@ -263,6 +263,33 @@ def codex_section(root: Path, home: Path, since: dt.datetime) -> list[str]:
     return lines
 
 
+OTHER_TOOLS_MAX_LINES = 80
+
+
+def other_tools_section(root: Path) -> list[str]:
+    """Counts another tool wrote to state/usage-inputs/*.md (a monthly job, see reference/context/monthly-jobs.example.json).
+
+    Those files cover every project on this machine; every other count in this pack is this workspace only. The
+    section says so, so the review never adds or compares the two as if they were the same population. A file is
+    shown as written, capped at OTHER_TOOLS_MAX_LINES lines; the review decides what to use.
+    """
+    folder = root / "state" / "usage-inputs"
+    files = sorted(folder.glob("*.md")) if folder.is_dir() else []
+    lines = ["## Other tools", ""]
+    if not files:
+        return lines + ["- None. state/usage-inputs/ has no files.", ""]
+    lines += ["Counts below come from other tools' own logs and cover **all projects on this machine**, not only this "
+              "workspace. Do not add them to the counts above or compare them as the same population. Where a file "
+              "says a figure is year to date, do not call it monthly.", ""]
+    for path in files:
+        body = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines += [f"### {path.name}", ""] + body[:OTHER_TOOLS_MAX_LINES]
+        if len(body) > OTHER_TOOLS_MAX_LINES:
+            lines.append(f"- ({len(body) - OTHER_TOOLS_MAX_LINES} more lines not shown; open {path.relative_to(root).as_posix()})")
+        lines.append("")
+    return lines
+
+
 def money(x: float) -> str:
     return f"${x:,.0f}" if x >= 10 else f"${x:,.2f}"
 
@@ -356,6 +383,7 @@ def build(root: Path, home: Path, since: dt.datetime, kit: Path | None, until: d
     lines.append("")
 
     lines += codex_section(root, home, since)
+    lines += other_tools_section(root)
 
     previous = sorted((root / "outputs" / "usage").glob("*-review.md")) + sorted((root / "outputs" / "usage").glob("*-story.md"))
     lines += ["## Previous review", "",

@@ -12,6 +12,10 @@ import unittest
 
 WORKBENCH = Path(__file__).resolve().parents[1]
 MODULE = WORKBENCH.parent / "session-memory"
+if not MODULE.is_dir():
+    # A tree built from this kit has no sibling session-memory folder. The internal build ships its own copy
+    # under company/session-memory and tests it in company/tests.
+    raise unittest.SkipTest(f"no sibling session-memory folder at {MODULE}")
 HOOKS = MODULE / "hooks"
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(WORKBENCH / "scripts"))

@@ -2,6 +2,7 @@
 # Weekday LaunchAgents for the three unattended tasks. Weekly and monthly workflow runs stay manual.
 # daily-brief and todo-sweep get 7, 9 and 11 o'clock slots and run once per day (the first that succeeds).
 # launchd runs a missed calendar job once at wake; cron skips it.
+# ship-detect (6:50, no model) and ship-signal-due (7:05, only when a check-back is due) run the ship loop.
 # --with-measurement also installs the two no-model script jobs (Fridays: metrics-snapshot 16:00,
 # workbench-health 16:15) and the weekly usage review (Fridays 16:40, Sonnet: /report workbench-health writes
 # outputs/usage/<date>-review.md and a post-mortem for each failed job), plus the monthly editor-insights job
@@ -65,6 +66,8 @@ LABELS=(
   com.pm-workbench.daily-brief
   com.pm-workbench.todo-sweep
   com.pm-workbench.inbox-watch
+  com.pm-workbench.ship-detect
+  com.pm-workbench.ship-signal-due
   com.pm-workbench.metrics-snapshot
   com.pm-workbench.workbench-health
   com.pm-workbench.usage-review
@@ -222,6 +225,10 @@ CAL_INBOX="$(calendar_block 12 8 9 10 11 12 13 14 15 16 17 18)"
 install_one daily-brief "$CAL_BRIEF" daily-brief --once-per-day
 install_one todo-sweep "$CAL_SWEEP" todo-sweep --once-per-day
 install_one inbox-watch "$CAL_INBOX" inbox-watch --if-new-inbox
+# Ship loop: ship-detect is a no-model script (refreshes the repo copies, then looks for shipped work); ship-signal-due
+# runs a model only when a launched initiative's check_back date has come.
+install_one ship-detect "$(calendar_block 50 6)" ship-detect
+install_one ship-signal-due "$(calendar_block 5 7)" ship-signal-due --if-checkback-due --once-per-day
 if [[ "$MEASUREMENT" -eq 1 ]]; then
   install_one metrics-snapshot "$(calendar_weekly 5 16 0)" metrics-snapshot
   install_one workbench-health "$(calendar_weekly 5 16 15)" workbench-health

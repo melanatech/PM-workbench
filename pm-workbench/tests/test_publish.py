@@ -639,6 +639,24 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class HomePathTests(unittest.TestCase):
+    """publish.py treats a Windows or Linux home-folder path like a macOS one."""
+
+    def test_each_home_path_is_found_as_a_users_hit(self):
+        for path in ("C:\\Users\\someone\\pm-live\\note.md", "/home/someone/pm-live/note.md", "/Users/someone/note.md"):
+            hits = [hit for hit in publish._collect_hits(f"See {path} for it.") if hit.kind == "users"]
+            self.assertEqual([hit.label for hit in hits], [path], path)
+
+    def test_a_web_address_is_not_a_home_path(self):
+        hits = publish._collect_hits("See https://example.com/home/dashboard for it.")
+        self.assertEqual([hit for hit in hits if hit.kind == "users"], [])
+
+    def test_a_home_path_to_an_upload_cites_the_file_name_only(self):
+        for path in ("C:\\Users\\someone\\Downloads\\plan.pdf", "/home/someone/Downloads/plan.pdf"):
+            citation = publish.classify_source(path, "", "", Path("."), publish.Access(), [])
+            self.assertEqual(citation.text, "Uploaded document: plan.pdf", path)
+
+
 class HookTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="pmwb-hook-"))
@@ -673,6 +691,24 @@ class HookTests(unittest.TestCase):
             ["lumen scorecard"],
         )
 
+    def test_home_folder_paths_on_windows_and_linux_are_banned_like_mac_ones(self):
+        for text, expected in (
+            ("Open C:\\Users\\someone\\pm-live\\note.md now.", "C:\\Users\\someone\\pm-live\\note.md"),
+            ("Open c:/Users/someone/Documents/note.md now.", "c:/Users/someone/Documents/note.md"),
+            ("Open /home/someone/pm-live/note.md now.", "/home/someone/pm-live/note.md"),
+            ("Open /Users/someone/pm-live/note.md now.", "/Users/someone/pm-live/note.md"),
+        ):
+            self.assertEqual(external.find_banned(text, []), [expected], text)
+
+    def test_a_web_address_or_a_plain_home_word_is_not_a_home_folder_path(self):
+        for text in (
+            "See https://example.com/home/dashboard for the page.",
+            "The /home route shows the feed.",
+            "Go to the home/search screen.",
+            "Users\\someone is not a drive path.",
+        ):
+            self.assertEqual(external.find_banned(text, []), [], text)
+
     def test_template_alias_file_adds_no_codenames(self):
         path = self.tmp / "reference" / "context" / "workspace-aliases.md"
         path.parent.mkdir(parents=True)
@@ -690,6 +726,8 @@ class HookTests(unittest.TestCase):
             "id.md": "DEC-015",
             "path.md": "outputs/weekly/note.md",
             "home.md": "/Users/someone/pm-live/note.md",
+            "winhome.md": "C:\\Users\\someone\\pm-live\\note.md",
+            "wslhome.md": "/home/someone/pm-live/note.md",
             "needs.md": "[NEEDS INPUT: owner]",
             "hypothesis.md": "[hypothesis: early signal]",
             "training.md": "[external::training]",

@@ -59,9 +59,11 @@ def main() -> int:
         ),
         "workspace mcp servers": names_from_json(root / ".mcp.json", ("mcpServers",)),
         "codex mcp servers": toml_server_names(root / ".codex" / "config.toml"),
-        "cursor hook names": names_from_json(root / ".cursor" / "hooks.json", ("hooks",)),
         "workspace skills": skill_names(root),
     }
+    cursor_hooks = root / ".cursor" / "hooks.json"
+    if cursor_hooks.is_file():  # Cursor is optional; list its hooks only where it is installed
+        sections["cursor hook names"] = names_from_json(cursor_hooks, ("hooks",))
     for title, items in sections.items():
         print(f"## {title}")
         if not items:

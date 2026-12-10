@@ -14,12 +14,15 @@ Terms come from two places, so the public kit never has to list them:
     for a capitalized name that is also an ordinary word (the product, not the
     adjective). `re:` starts a regex, case-insensitive unless the pattern uses
     `(?-i:...)`. `#` is a comment. The PM name, email, and usernames in
-    `.cursor/hooks/pm-identity.json` are added.
+    `.claude/identity.json` are added.
 
 Usage:
   python3 scripts/check_kit_generic.py                 # every kit file git would track
   python3 scripts/check_kit_generic.py PATH [PATH ...] # only these (others are ignored)
   python3 scripts/check_kit_generic.py --staged        # files staged for commit
+  python3 scripts/check_kit_generic.py --tree DIR [--terms FILE]
+                                                       # a whole folder (for example an internal
+                                                       # build), tracked or not, with a term list
 Exit 0 when clean, 1 on any hit.
 """
 from __future__ import annotations
@@ -33,13 +36,14 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parents[1]
 REPO = KIT.parent if (KIT.parent / ".git").exists() else KIT
 TERMS_FILE = KIT / ".claude" / "kit-private-terms.txt"
-IDENTITY_FILE = KIT / ".cursor" / "hooks" / "pm-identity.json"
+IDENTITY_FILE = KIT / ".claude" / "identity.json"
+OLD_IDENTITY_FILE = KIT / ".cursor" / "hooks" / "pm-identity.json"  # where a workspace made earlier kept it
 
 TEXT_SUFFIXES = {
     ".md", ".py", ".json", ".yml", ".yaml", ".html", ".js", ".jsx", ".ts", ".tsx",
     ".sh", ".css", ".toml", ".txt", ".csv", ".example", ".command", "",
 }
-SKIP_NAMES = {"kit-private-terms.txt", "CLAUDE.local.md", "settings.local.json", "pm-identity.json"}
+SKIP_NAMES = {"kit-private-terms.txt", "CLAUDE.local.md", "settings.local.json", "identity.json", "pm-identity.json"}
 SKIP_PARTS = {".git", "__pycache__", "node_modules", "build"}
 
 BUILTIN = [
@@ -64,10 +68,11 @@ def _plain(term: str) -> re.Pattern:
     return _word(term, True)
 
 
-def load_terms() -> list[tuple[str, re.Pattern]]:
+def load_terms(terms_file: Path | None = None) -> list[tuple[str, re.Pattern]]:
     terms: list[tuple[str, re.Pattern]] = []
-    if TERMS_FILE.is_file():
-        for raw in TERMS_FILE.read_text(encoding="utf-8").splitlines():
+    terms_file = terms_file or TERMS_FILE
+    if terms_file.is_file():
+        for raw in terms_file.read_text(encoding="utf-8").splitlines():
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
@@ -79,9 +84,10 @@ def load_terms() -> list[tuple[str, re.Pattern]]:
                 terms.append((term, _word(term, False)))
             else:
                 terms.append((line, _plain(line)))
-    if IDENTITY_FILE.is_file():
+    identity_file = next((f for f in (IDENTITY_FILE, OLD_IDENTITY_FILE) if f.is_file()), None)
+    if identity_file is not None:
         try:
-            ident = json.loads(IDENTITY_FILE.read_text(encoding="utf-8"))
+            ident = json.loads(identity_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             ident = {}
         name = str(ident.get("name") or "").strip()
@@ -167,6 +173,30 @@ def scan(paths: list[Path], terms: list[tuple[str, re.Pattern]] | None = None) -
     return out
 
 
+def tree_files(tree: Path) -> list[Path]:
+    """Every text file under ``tree``, tracked or not (an internal build is a plain folder)."""
+    return sorted(path for path in tree.rglob("*") if path.is_file() and wanted(path))
+
+
+def scan_tree(tree: Path, terms: list[tuple[str, re.Pattern]] | None = None) -> list[str]:
+    """Scan a whole tree (for example the internal build) with a term list.
+
+    Unlike ``scan``, this does not need the tree to be inside the kit's git repo and does
+    not skip ``outputs/`` or ``state/``: a built tree has nothing private in those.
+    """
+    tree = tree.resolve()
+    terms = load_terms() if terms is None else terms
+    out: list[str] = []
+    for path in tree_files(tree):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line_no, label, found in scan_text(text, terms):
+            out.append(f"{path.relative_to(tree)}:{line_no}: {found!r} ({label})")
+    return out
+
+
 FIX = (
     "The kit is public and generic. Say \"the PM\" and use neutral examples, or move the "
     "specific content to the live workspace: `.claude/CLAUDE.local.md`, a local "
@@ -176,6 +206,23 @@ FIX = (
 
 
 def main(argv: list[str]) -> int:
+    if "--tree" in argv:
+        # --tree DIR [--terms FILE]: scan a whole folder (the internal build) with a term list.
+        tree_arg = argv[argv.index("--tree") + 1] if argv.index("--tree") + 1 < len(argv) else ""
+        if not tree_arg or tree_arg.startswith("--"):
+            print("--tree needs a folder")
+            return 2
+        terms_path = None
+        if "--terms" in argv and argv.index("--terms") + 1 < len(argv):
+            terms_path = Path(argv[argv.index("--terms") + 1])
+        hits = scan_tree(Path(tree_arg), load_terms(terms_path))
+        if hits:
+            print("The tree names a specific person, company, project, or internal system:")
+            for h in hits:
+                print("  " + h)
+            print(FIX)
+            return 1
+        return 0
     staged = "--staged" in argv
     args = [a for a in argv if not a.startswith("--")]
     paths = [Path(a) for a in args] if args else kit_files(staged=staged)

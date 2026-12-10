@@ -15,9 +15,9 @@ Providers (tried in order until one returns usable hits):
   5. Optional: Brave Search if BRAVE_API_KEY is set
 
 Usage:
-  python3 scripts/web_search.py "Square POS reporting help"
-  python3 scripts/web_search.py --json --max 8 "Toast POS reports documentation"
-  python3 scripts/web_search.py --urls-only "Clover reporting help"
+  python3 scripts/web_search.py "Acme Pay invoicing help"
+  python3 scripts/web_search.py --json --max 8 "Northwind CRM contact import documentation"
+  python3 scripts/web_search.py --urls-only "Lumenly scheduling help"
 
 Exit 0 with results, 1 on usage error, 2 on network/parse failure.
 """

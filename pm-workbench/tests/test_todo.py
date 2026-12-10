@@ -139,6 +139,59 @@ class TodoCheckerTests(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, ok.stderr)
 
 
+class WindowsLockTests(unittest.TestCase):
+    """todo_register.py imports and locks on a system with no fcntl (Windows), through msvcrt."""
+
+    def load_without_fcntl(self, busy_attempts=0):
+        import importlib.util
+        import types
+        from unittest import mock
+        fake = types.ModuleType("msvcrt")
+        fake.LK_NBLCK, fake.LK_UNLCK = 2, 0
+        fake.calls, fake.busy = [], busy_attempts
+
+        def locking(fileno, mode, nbytes):
+            if mode == fake.LK_NBLCK and fake.busy > 0:
+                fake.busy -= 1
+                raise OSError("locked by another process")
+            fake.calls.append((mode, nbytes))
+        fake.locking = locking
+        patcher = mock.patch.dict(sys.modules, {"fcntl": None, "msvcrt": fake})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        spec = importlib.util.spec_from_file_location("todo_register_without_fcntl", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module, fake
+
+    def test_the_script_imports_without_fcntl_and_locks_through_msvcrt(self):
+        module, fake = self.load_without_fcntl()
+        self.assertIsNone(module.fcntl)
+        with tempfile.TemporaryDirectory() as folder:
+            module.ROOT = folder
+            with module.register_lock():
+                self.assertEqual(fake.calls, [(fake.LK_NBLCK, 1)])
+        self.assertEqual(fake.calls, [(fake.LK_NBLCK, 1), (fake.LK_UNLCK, 1)])
+
+    def test_a_busy_lock_is_retried_until_it_is_free(self):
+        from unittest import mock
+        module, fake = self.load_without_fcntl(busy_attempts=3)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(module.time, "sleep") as sleep:
+            module.ROOT = folder
+            with module.register_lock():
+                pass
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(fake.calls, [(fake.LK_NBLCK, 1), (fake.LK_UNLCK, 1)])
+
+    @unittest.skipUnless(sys.platform != "win32", "flock exists only off Windows")
+    def test_macos_and_linux_still_use_flock(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("todo_register_with_fcntl", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertIsNotNone(module.fcntl)
+
+
 class TodoScriptTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

@@ -92,6 +92,73 @@ class PullClipsTests(unittest.TestCase):
         self.assertFalse(pull_clips._is_ephemeral_path(str(self.live)))
 
 
+class WslClipSourcesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pmwb-wsl-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.users = self.tmp / "Users"
+        self.users.mkdir()
+        self.no_proc = str(self.tmp / "no-proc-version")
+
+    def _downloads(self, user):
+        folder = self.users / user / "Downloads"
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_is_wsl_from_env(self):
+        self.assertTrue(pull_clips.is_wsl({"WSL_DISTRO_NAME": "Ubuntu"}, self.no_proc))
+
+    def test_is_wsl_from_proc_version_case_insensitive(self):
+        proc = self.tmp / "version"
+        proc.write_text("Linux version 5.15.0-microsoft-standard-WSL2", encoding="utf-8")
+        self.assertTrue(pull_clips.is_wsl({}, str(proc)))
+        proc.write_text("Linux version 6.1 MICROSOFT", encoding="utf-8")
+        self.assertTrue(pull_clips.is_wsl({}, str(proc)))
+
+    def test_not_wsl_on_plain_linux(self):
+        proc = self.tmp / "version"
+        proc.write_text("Linux version 6.1.0-generic (buildd)", encoding="utf-8")
+        self.assertFalse(pull_clips.is_wsl({}, str(proc)))
+        self.assertFalse(pull_clips.is_wsl({}, self.no_proc))
+
+    def test_discovers_windows_user_downloads_and_skips_system_profiles(self):
+        self._downloads("nlee")
+        self._downloads("Public")
+        self._downloads("Default")
+        self._downloads("Default User")
+        self._downloads("All Users")
+        (self.users / "nodownloads").mkdir()
+        (self.users / "desktop.ini").write_text("", encoding="utf-8")
+        found = pull_clips.wsl_windows_download_sources(str(self.users))
+        self.assertEqual(found, [str(self.users / "nlee" / "Downloads" / "pm-workbench-inbox")])
+
+    def test_missing_users_root_returns_empty(self):
+        self.assertEqual(pull_clips.wsl_windows_download_sources(str(self.tmp / "absent")), [])
+
+    def test_clip_sources_adds_windows_only_under_wsl(self):
+        self._downloads("nlee")
+        windows = str(self.users / "nlee" / "Downloads" / "pm-workbench-inbox")
+        on_wsl = pull_clips.clip_sources({"WSL_DISTRO_NAME": "Ubuntu"}, self.no_proc, str(self.users))
+        self.assertIn(windows, on_wsl)
+        self.assertEqual(len(on_wsl), 3)
+        elsewhere = pull_clips.clip_sources({}, self.no_proc, str(self.users))
+        self.assertNotIn(windows, elsewhere)
+        self.assertEqual(len(elsewhere), 2)
+
+    def test_pull_reads_from_wsl_windows_downloads(self):
+        clips = self._downloads("nlee") / "pm-workbench-inbox" / "captures"
+        clips.mkdir(parents=True)
+        (clips / "page.md").write_text("---\ncapture_kind: page\n---\nhi\n", encoding="utf-8")
+        live = self.tmp / "live"
+        (live / "inbox").mkdir(parents=True)
+        original = pull_clips.clip_sources
+        pull_clips.clip_sources = lambda: pull_clips.wsl_windows_download_sources(str(self.users))
+        self.addCleanup(setattr, pull_clips, "clip_sources", original)
+        count, moved = pull_clips.pull_clips(str(live))
+        self.assertEqual(count, 1)
+        self.assertEqual(moved, ["inbox/captures/page.md"])
+
+
 class IntakeStatusTests(unittest.TestCase):
     def test_intake_status_lists_pending(self):
         import intake_status

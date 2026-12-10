@@ -55,7 +55,6 @@ Exit codes: 0 ok, 1 usage or validation error, 2 integrity refusal (nothing was 
 import argparse
 import csv
 import datetime
-import fcntl
 import io
 import json
 import os
@@ -63,6 +62,11 @@ import re
 import sys
 import tempfile
 import time
+
+try:
+    import fcntl
+except ImportError:  # Windows has no fcntl; the lock helpers below use msvcrt there. macOS and Linux still use flock.
+    fcntl = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTER = os.path.join(ROOT, "registers", "todos.csv")
@@ -93,10 +97,34 @@ class Invalid(Exception):
     """Bad input: nothing was written."""
 
 
+def _lock_exclusive(handle):
+    """Block until this process holds the exclusive lock on ``handle``'s file."""
+    if fcntl is not None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        return
+    import msvcrt  # Windows: lock the first byte, retrying until it is free
+    handle.seek(0)
+    while True:
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            time.sleep(0.05)
+
+
+def _unlock(handle):
+    if fcntl is not None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        return
+    import msvcrt
+    handle.seek(0)
+    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 class register_lock:
     """Exclusive lock around a to-do register read-modify-write.
 
-    fcntl.flock is per process, so two ``todo_register.py`` processes serialize.
+    The lock is per process (flock on macOS and Linux, msvcrt on Windows), so two ``todo_register.py`` processes serialize.
     Do not acquire this twice in one process (it is not reentrant).
     ``TODO_REGISTER_LOCK_HOLD`` (seconds) and ``TODO_REGISTER_LOCK_TRACE`` (path)
     exist so tests can show the critical section does not overlap.
@@ -107,7 +135,7 @@ class register_lock:
         os.makedirs(directory, exist_ok=True)
         self.path = os.path.join(directory, "todo-register.lock")
         self.handle = open(self.path, "a+", encoding="utf-8")
-        fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
+        _lock_exclusive(self.handle)
         self.trace = os.environ.get("TODO_REGISTER_LOCK_TRACE") or ""
         self.pid = str(os.getpid())
         self._log("acquire")
@@ -118,7 +146,7 @@ class register_lock:
 
     def __exit__(self, exc_type, exc, tb):
         self._log("release")
-        fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+        _unlock(self.handle)
         self.handle.close()
         return False
 

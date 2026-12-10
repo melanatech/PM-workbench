@@ -10,6 +10,8 @@ outside that repo so restores cannot erase newer checkpoint history:
 Usage (from live workspace root):
   python3 scripts/prototype_checkpoint.py --path prototypes/foo --label after-scaffold
   python3 scripts/prototype_checkpoint.py --path prototypes/foo --label after-qa
+  (after-qa is refused with exit 3 unless a screenshot is newer than the newest source file;
+   run qa-prototype.mjs first. A job card line `skip-visual: <reason>` lets it through.)
   python3 scripts/prototype_checkpoint.py --path prototypes/foo --list
   python3 scripts/prototype_checkpoint.py --path prototypes/foo --restore after-qa
   python3 scripts/prototype_checkpoint.py --path prototypes/foo --restore abc1234
@@ -21,6 +23,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 
 def run(cmd, cwd, check=True):
@@ -99,7 +102,38 @@ def find_commit_for_label(proto: str, label: str) -> str | None:
     return None
 
 
+def visual_qa_refusal(proto: str, label: str) -> str | None:
+    """`after-qa` means QA ran and the screenshots were looked at. Refuse it when no screenshot is newer
+    than the newest source file (shared rules: scripts/visual_qa.py). A job card line
+    `skip-visual: <reason>` lets an edit that cannot change layout through."""
+    if label != "after-qa":
+        return None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import visual_qa as qa  # noqa: E402
+
+    root = workspace_root_from_proto(proto)
+    if qa.skip_reason(Path(root)):
+        return None
+    shot = qa.newest_screenshot_mtime(Path(root), Path(proto))
+    source = qa.newest_source_mtime(Path(proto))
+    if not shot:
+        why = "no screenshot exists for this prototype"
+    elif shot < source:
+        why = "the newest screenshot is older than the newest source file"
+    else:
+        return None
+    rel = os.path.relpath(proto, root)
+    return (
+        f"Refusing --label after-qa: {why}. Run `node .claude/skills/prototype-build/qa/qa-prototype.mjs {rel}`, "
+        "open the screenshots at 1400, 900 and 390 pixels, fix what you see, then checkpoint again."
+    )
+
+
 def cmd_checkpoint(proto: str, label: str, message: str | None) -> int:
+    refusal = visual_qa_refusal(proto, label)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 3
     ensure_git(proto)
     msg = message or f"checkpoint: {label}"
     run(["git", "add", "-A"], proto)

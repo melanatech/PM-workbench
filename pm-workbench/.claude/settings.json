@@ -62,7 +62,6 @@
       "mcp__browser-bridge__browser_run_code",
       "mcp__browser-bridge__browser_handle_dialog",
       "mcp__browser-bridge__browser_install",
-      "Bash(git push:*)",
       "Bash(rm -rf:*)",
       "Bash(git push --force*)",
       "Bash(git push -f*)",

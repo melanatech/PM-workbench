@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -174,6 +175,83 @@ class JobCardGate(unittest.TestCase):
             (self.root / "state" / "job-cards" / "job-a.md").read_text() + "draft: drafts/a.md\n")
         cards = job_card.load_cards(self.root)
         self.assertEqual([c.source for c in job_card.active_cards(cards, self.root)], ["state/job-cards/job-a.md"])
+
+    def sized(self, name, size, streams, approved="PM said go, 2026-12-11", extra=""):
+        folder = self.root / "state" / "job-cards"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{name}.md").write_text(f"enforce: on\nsize: {size}\njob: x\nstreams: {streams}\napproved: {approved}\n{extra}")
+        return folder / f"{name}.md"
+
+    def test_a_small_card_needs_only_job_streams_and_approved(self):
+        self.sized("fix", "small", "drafts/brief.md")
+        self.assertEqual(self.write("drafts/brief.md").returncode, 0)
+        out = self.write("drafts/other.md")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("workstream not on the job card", out.stderr)
+
+    def test_a_small_card_still_needs_the_user_s_ok(self):
+        self.sized("fix", "small", "drafts/brief.md", approved="pending")
+        self.assertIn("not approved", self.write("drafts/brief.md").stderr)
+
+    def test_a_small_card_with_more_than_three_streams_is_refused(self):
+        self.sized("fix", "small", "drafts/a.md, drafts/b.md, drafts/c.md, drafts/d.md")
+        out = self.write("drafts/a.md")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("at most 3", out.stderr)
+
+    def test_a_small_card_expires_after_two_hours(self):
+        path = self.sized("fix", "small", "drafts/brief.md")
+        old = time.time() - 3 * 3600
+        os.utime(path, (old, old))
+        out = self.write("drafts/brief.md")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("expired", out.stderr)
+
+    def test_a_small_card_never_covers_a_fan_out(self):
+        self.sized("fix", "small", "drafts/brief.md")
+        agent = {"subagent_type": "general-purpose", "model": "sonnet", "prompt": "x"}
+        self.hook("Agent", agent)
+        out = self.hook("Agent", agent)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("small job does not fan out", out.stderr)
+
+    def test_a_plan_card_skips_audience_and_stop_but_needs_read_and_keep(self):
+        self.sized("p", "plan", "drafts/plan.md")
+        out = self.write("drafts/plan.md")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("read", out.stderr)
+        self.assertIn("job card missing: read, keep\n", out.stderr)
+        self.sized("p", "plan", "drafts/plan.md", extra="read: the brief\nkeep: dates\n")
+        self.assertEqual(self.write("drafts/plan.md").returncode, 0)
+
+    def test_a_missing_size_counts_as_work_and_an_unknown_one_is_refused(self):
+        sys.path.insert(0, str(KIT / "scripts"))
+        import job_card
+        self.assertEqual(job_card.parse_card("job: x\n").kind, "work")
+        self.sized("w", "", "drafts/brief.md")
+        self.assertIn("audience", self.write("drafts/brief.md").stderr)
+        self.sized("w", "huge", "drafts/brief.md")
+        self.assertIn("use work, plan or small", self.write("drafts/brief.md").stderr)
+
+    def test_size_sets_the_checkpoint_and_small_cards_are_never_active(self):
+        sys.path.insert(0, str(KIT / "scripts"))
+        import job_card
+        self.assertEqual(job_card.checkpoint_budget(job_card.parse_card("size: plan\n")), 20)
+        self.assertEqual(job_card.checkpoint_budget(job_card.parse_card("size: work\n")), 10)
+        self.assertEqual(job_card.checkpoint_budget(job_card.parse_card("size: plan\ncheckpoint: 5\n")), 5)
+        self.assertIsNone(job_card.checkpoint_budget(job_card.parse_card("size: small\ncheckpoint: 5\n")))
+        self.sized("fix", "small", "drafts/brief.md", extra="draft: drafts/brief.md\n")
+        self.assertEqual(job_card.active_cards(job_card.load_cards(self.root), self.root), [])
+
+    def test_code_paths_need_a_card(self):
+        for path in ("scripts/tool.py", "tests/test_x.py", ".claude/hooks/h.py", ".claude/workflows/w.md",
+                     ".claude/skills/s/SKILL.md", ".claude/agents/a.md", "repos/web/app.js", "prototypes/p/index.html"):
+            out = self.write(path)
+            self.assertEqual(out.returncode, 2, path)
+            self.assertIn("job-card.md is missing", out.stderr)
+        self.sized("code", "small", "scripts/tool.py")
+        self.assertEqual(self.write("scripts/tool.py").returncode, 0)
+        self.assertEqual(self.write("tests/test_x.py").returncode, 2)
 
     def test_wired_in_every_profile(self):
         for name in PROFILES:

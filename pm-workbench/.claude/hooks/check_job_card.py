@@ -25,8 +25,8 @@ EXEMPT_AGENTS = {"workflow-runner", "draft-reviewer", "final-reviewer", "externa
                  "Explore", "explore", "claude-code-guide", "cursor-guide", "statusline-setup", "todo-worker",
                  "fullstory:session-context", "session-context", "ci-investigator"}
 HOW = ("Write your job's card to state/job-cards/<job>.md (other jobs keep their own cards, so do not overwrite "
-       "state/job-card.md or another job's card) from reference/templates/job-card.md: the job, the audience, the stop rule, the streams "
-       "you will write, what you read (the PM's uploads first), the values to keep, your assumptions. Show it to the PM "
+       "state/job-card.md or another job's card) from reference/templates/job-card.md. Pick its size first (work, plan or small; the template "
+       "lists the lines each needs): the job, the audience, the stop rule, the streams you will write, what you read (the PM's uploads first), the values to keep, your assumptions. Show it to the PM "
        "in one short message and put their OK on the approved: line. Then continue.")
 
 

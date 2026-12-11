@@ -45,6 +45,8 @@ Then give a short first-week card (chat only; optional save to `outputs/daily/YY
 5. Chrome clips: say "process the web clips".
 6. Point at `NEW-USER-SETUP.md` only for browser / scheduling / stubs when they ask.
 
+Later, on "keep my branches in sync with main for [repo]" or "turn off branch sync": preview first with `python3 tools/branch-sync/branch_sync.py --repo <path> --dry-run` (changes nothing), ask once before writing a LaunchAgent to `~/Library/LaunchAgents`, then run `bash tools/branch-sync/install.sh --repo <path>` (or `bash tools/branch-sync/install.sh --uninstall` to turn it off).
+
 Stop. Do not run Phase 2 product seeding unless they have an org playbook and ask for it.
 
 ---

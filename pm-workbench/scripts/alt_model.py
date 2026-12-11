@@ -12,13 +12,21 @@ Claude Code included, can have an OpenAI model draft or judge a piece of text an
   python3 scripts/alt_model.py resolve --family astra --source cursor  # newest id Cursor lists, with effort
   python3 scripts/alt_model.py ask --lane creative --prompt-file brief.md [--system "..."] [--max-tokens 4000]
   python3 scripts/alt_model.py ask --task voice-check --prompt-file draft.md
+  python3 scripts/alt_model.py ask --task synthesis --prompt-file sources.md   # pure multi-document synthesis: sol, then terra, then Claude sonnet
+  python3 scripts/alt_model.py why-not-auto                            # the benchmark evidence for routing by task tier instead of `auto`
   python3 scripts/alt_model.py sync-codex [--dry-run]                  # set Codex's default model to the newest of codex_family
   python3 scripts/alt_model.py search "question" ["question 2" ...] [--out file.md]   # web research on the web-search lane
 
 Sources: `gateway` (GET /v1/models on ANTHROPIC_BASE_URL, with the key from ANTHROPIC_API_KEY or the apiKeyHelper in
 ~/.claude/settings.json) and `cursor` (`agent --list-models`). `ask` prints the reply on stdout and one cost line on
-stderr (list-price estimate from the gateway's price table when it publishes one). Exit 2 means the model or gateway
-was unavailable, so a caller can fall back to a Claude model.
+stderr (list-price estimate from the gateway's price table when it publishes one). Exit 2 means no model on the chain was
+available, so a caller can fall back to a Claude model.
+
+Fallback: not every environment lists every family. `resolve` and `ask` walk the lane's chain in routes.json
+`alt_models.fallbacks` (high: sol, then terra, then Claude sonnet; mid: terra, then sonnet; cheap: luna, then Claude haiku)
+and say on stderr which one answered. `--no-fallback` stops at the first family. `--family` is a single choice with no chain.
+
+Why not the gateway's `auto` routers: reference/model-routing-evidence.md (`why-not-auto` prints the summary).
 
 `search` is explicit, never automatic: Claude Code's own WebSearch stays the default, and this is the call to make when a question
 needs depth. It runs Cursor's agent CLI (native web search and fetch) on the web-search lane's model, in an empty temp directory,
@@ -35,6 +43,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -52,6 +61,14 @@ ROUTES = ROOT / ".claude" / "workflows" / "routes.json"
 UNAVAILABLE = 2
 COOLDOWN_REL = Path("state") / "hooks" / "alt-model-cooldown.json"
 COOLDOWN_SECONDS = 1800
+# Non-Claude family -> the Claude tier the routing hook (.claude/hooks/enforce_model_routing.py CURSOR_TIER_MAP) bills it as.
+# By measured cost per agent call (state/side-by-side/2026-12-10/results.csv): haiku $0.01, sonnet $0.27, opus $0.57;
+# hydrogen $0.45, neon $1.14, argon $1.18, carbon $1.33. Gemini pro and flash were not measured: pro is top tier, flash cheap.
+CLAUDE_TIER_OF_FAMILY = {
+    "luna": "haiku", "terra": "sonnet", "sol": "sonnet", "astra": "opus",
+    "hydrogen": "sonnet", "neon": "opus", "argon": "opus", "carbon": "opus",
+    "flash": "haiku", "pro": "opus",
+}
 _BUDGET_ERR_RE = re.compile(r"\b(ExceededBudget|over budget|insufficient_quota)\b", re.I)
 
 
@@ -114,6 +131,23 @@ def newest(ids: list[str], family: str, provider: str = "gpt", effort: str = "")
     return max(hits)[1] if hits else None
 
 
+def run_key_helper(helper) -> str:
+    """Run settings.json `apiKeyHelper` without a shell: split it like a shell would, expand `~` in every token, and return
+    its stdout. A non-string, a malformed command line (unbalanced quote), a missing program or a timeout gives ''."""
+    if not isinstance(helper, str) or not helper.strip():
+        return ""
+    try:
+        argv = [os.path.expanduser(token) for token in shlex.split(helper)]
+    except ValueError:
+        return ""
+    if not argv:
+        return ""
+    try:
+        return subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
 def gateway_credentials() -> tuple[str, str] | None:
     settings = {}
     try:
@@ -124,10 +158,7 @@ def gateway_credentials() -> tuple[str, str] | None:
     key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or ""
     helper = settings.get("apiKeyHelper")
     if not key and helper:
-        try:
-            key = subprocess.run(helper, shell=True, capture_output=True, text=True, timeout=30).stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            key = ""
+        key = run_key_helper(helper)
     return (base.rstrip("/"), key) if base and key else None
 
 
@@ -181,6 +212,48 @@ def lane_family(alt: dict, lane: str = "", task: str = "") -> str:
     if not family:
         raise SystemExit(f"lane '{lane}' is not in routes.json alt_models.lanes: {', '.join(alt['lanes'])}")
     return family
+
+
+def family_chain(alt: dict, lane: str = "", task: str = "", family: str = "") -> list[str]:
+    """Ordered families to try: the lane's own family, then routes.json `alt_models.fallbacks[lane]`.
+    An explicit `family` is a single choice with no fallback. A `claude:` lane runs on Claude alone."""
+    if family:
+        return [family]
+    if task:
+        lane = (alt.get("task_lanes") or {}).get(task, "")
+    first = lane_family(alt, lane, task)
+    if first.startswith("claude:"):
+        return [first]
+    chain = [first]
+    for later in (alt.get("fallbacks") or {}).get(lane, []):
+        if later not in chain:
+            chain.append(later)
+    return chain
+
+
+def pick(alt: dict, chain: list[str], source: str, ids: list[str] | None = None) -> tuple[str, str] | None:
+    """First (family, model) in `chain` that `source` lists. A `claude:<alias>` entry always resolves, to itself."""
+    for family in chain:
+        if family.startswith("claude:"):
+            return family, family
+        model = resolve(family, source, alt, ids)
+        if model:
+            return family, model
+    return None
+
+
+EVIDENCE = ROOT / "reference" / "model-routing-evidence.md"
+
+
+def why_not_auto(path: Path = EVIDENCE) -> str:
+    """The summary section of the benchmark evidence, with the path to the whole page."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return f"The evidence page is missing: {path}"
+    match = re.search(r"^## Summary\n(.*?)(?=^## )", text, re.M | re.S)
+    summary = match.group(1).strip() if match else text[:1500]
+    return f"{summary}\n\nFull evidence, tables and raw results: {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}"
 
 
 def prices(creds=None) -> dict:
@@ -504,6 +577,9 @@ def main(argv=None) -> int:
         p.add_argument("--task", default="")
         p.add_argument("--family", default="")
         p.add_argument("--source", choices=("gateway", "cursor"), default="gateway")
+        p.add_argument("--no-fallback", action="store_true",
+                       help="stop at the lane's first family; by default an unlisted or failing family falls through routes.json alt_models.fallbacks")
+    sub.add_parser("why-not-auto", aliases=["evidence"], help="print why the suite routes by task tier and not through an auto router")
     codex = sub.add_parser("sync-codex")
     codex.add_argument("--config", default=str(Path.home() / ".codex" / "config.toml"))
     codex.add_argument("--dry-run", action="store_true")
@@ -516,6 +592,9 @@ def main(argv=None) -> int:
     sub.choices["ask"].add_argument("--system", default="")
     sub.choices["ask"].add_argument("--max-tokens", type=int, default=4000)
     args = ap.parse_args(argv)
+    if args.cmd in ("why-not-auto", "evidence"):
+        print(why_not_auto())
+        return 0
     alt = load_alt()
     if args.cmd == "sync-codex":
         change = sync_codex(Path(args.config), alt, None, args.dry_run)
@@ -523,30 +602,47 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "search":
         return run_search(args, alt)
-    family = args.family or lane_family(alt, args.lane, args.task)
-    if family.startswith("claude:"):
-        alias = family.split(":", 1)[1]
-        if args.cmd == "resolve":
-            print(family)
+    chain = family_chain(alt, args.lane, args.task, args.family)
+    if args.no_fallback:
+        chain = chain[:1]
+    fake = "ALT_MODEL_FAKE_REPLY" in os.environ and args.cmd == "ask"
+    prompt = Path(args.prompt_file).read_text(encoding="utf-8") if args.cmd == "ask" else ""
+    last = ""
+    for index, family in enumerate(chain):
+        if family.startswith("claude:"):
+            note = f"[fallback: {chain[0]} unavailable, using {family}]" if index else ""
+            if args.cmd == "resolve":
+                print(family)
+            else:
+                code = ask_claude(family.split(":", 1)[1], prompt, args.system)
+                if code:
+                    last = f"{family} unavailable"
+                    continue
+            if note:
+                print(note, file=sys.stderr)
             return 0
-        return ask_claude(alias, Path(args.prompt_file).read_text(encoding="utf-8"), args.system)
-    ids = [] if "ALT_MODEL_FAKE_REPLY" in os.environ and args.cmd == "ask" else None
-    model = resolve(family, args.source, alt, ids) if ids is None else f"gpt-fake-{family}"
-    if not model:
-        print(f"no {family} model is listed by {args.source}", file=sys.stderr)
-        return UNAVAILABLE
-    if args.cmd == "resolve":
-        print(model)
+        model = f"gpt-fake-{family}" if fake else resolve(family, args.source, alt)
+        if not model:
+            last = f"no {family} model is listed by {args.source}"
+            continue
+        if args.cmd == "resolve":
+            print(model)
+            if index:
+                print(f"[fallback: {chain[0]} unavailable, using {family}]", file=sys.stderr)
+            return 0
+        try:
+            text, usage = ask(model, prompt, args.system, args.max_tokens)
+        except RuntimeError as exc:
+            last = f"alt model {model} unavailable: {exc}"
+            print(last, file=sys.stderr)
+            continue
+        sys.stdout.write(text if text.endswith("\n") else text + "\n")
+        print(f"[alt model {model}: {usage.get('input_tokens', 0)} in, {usage.get('output_tokens', 0)} out]", file=sys.stderr)
+        if index:
+            print(f"[fallback: {chain[0]} unavailable, using {family}]", file=sys.stderr)
         return 0
-    prompt = Path(args.prompt_file).read_text(encoding="utf-8")
-    try:
-        text, usage = ask(model, prompt, args.system, args.max_tokens)
-    except RuntimeError as exc:
-        print(f"alt model {model} unavailable: {exc}", file=sys.stderr)
-        return UNAVAILABLE
-    sys.stdout.write(text if text.endswith("\n") else text + "\n")
-    print(f"[alt model {model}: {usage.get('input_tokens', 0)} in, {usage.get('output_tokens', 0)} out]", file=sys.stderr)
-    return 0
+    print(last or "no model available", file=sys.stderr)
+    return UNAVAILABLE
 
 
 if __name__ == "__main__":

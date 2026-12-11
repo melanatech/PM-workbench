@@ -64,7 +64,8 @@ class FakeRunner:
 class CommandLineTests(unittest.TestCase):
     def run_main(self, argv):
         runner = FakeRunner()
-        with mock.patch.object(push_kit, "public_checks") as public, mock.patch.object(push_kit, "build_and_check") as built:
+        with mock.patch.object(push_kit, "public_checks", return_value=[]) as public, \
+                mock.patch.object(push_kit, "build_and_check", return_value=([], {})) as built:
             code = push_kit.main(argv, runner)
         return code, runner, public, built
 
@@ -85,7 +86,34 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.run_main([])[0], 2)
 
     def test_the_two_only_flags_exclude_each_other(self):
-        self.assertEqual(self.run_main(["--dry-run", "--public-only", "--internal-only"])[0], 2)
+        self.assertEqual(self.run_main(["--dry-run", "--include-public", "--public-only", "--internal-only"])[0], 2)
+
+    def test_the_public_repo_is_never_touched_without_include_public(self):
+        code, runner, public, built = self.run_main(["--dry-run"])
+        self.assertEqual(code, 0)
+        public.assert_not_called()
+        built.assert_called_once()
+        code, runner, public, built = self.run_main(["--dry-run", "--internal-only"])
+        public.assert_not_called()
+        self.assertEqual(self.run_main(["--dry-run", "--public-only"])[0], 2)
+        self.assertEqual(self.run_main(["--message", "x", "--public-only"])[0], 2)
+        self.assertEqual(self.run_main(["--dry-run", "--include-public", "--internal-only"])[0], 2)
+
+    def test_include_public_adds_the_public_checks(self):
+        code, runner, public, built = self.run_main(["--dry-run", "--include-public"])
+        self.assertEqual(code, 0)
+        public.assert_called_once()
+        built.assert_called_once()
+
+    def test_a_default_push_commits_to_the_internal_repo_only(self):
+        runner = FakeRunner()
+        with mock.patch.object(push_kit, "public_checks") as public, \
+                mock.patch.object(push_kit, "build_and_check", return_value=([], {})), \
+                mock.patch.object(push_kit, "publish", return_value=[]) as publish:
+            code = push_kit.main(["--message", "m"], runner)
+        self.assertEqual(code, 0)
+        public.assert_not_called()
+        self.assertEqual(publish.call_args[0][4:6], (False, True))
 
     def test_an_abbreviated_no_tests_flag_is_not_accepted_as_something_else(self):
         with self.assertRaises(SystemExit):
@@ -96,7 +124,7 @@ class CommandLineTests(unittest.TestCase):
         failing = [push_kit.Check("planted failure", ["problem"])]
         with mock.patch.object(push_kit, "public_checks", return_value=failing), \
                 mock.patch.object(push_kit, "build_and_check", return_value=([], {})):
-            code = push_kit.main(["--message", "m"], runner)
+            code = push_kit.main(["--message", "m", "--include-public"], runner)
         self.assertEqual(code, 1)
         self.assertEqual(runner.calls, [])
 

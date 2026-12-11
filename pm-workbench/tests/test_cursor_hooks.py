@@ -329,6 +329,15 @@ class HardDeny(HookBase):
                           "Use all sources you can find."):
                 self.assertDenied(self.call(brief, model=model), self.MODEL_MSG)
 
+    def test_gemini_neon_argon_and_carbon_are_top_tier_for_bulk_reads(self):
+        for model in ("gemini-4-carbon-high", "gemini-4-argon-medium", "gemini-4-neon-low"):
+            for brief in ("Read the scripts and Confluence pages in full.",
+                          "Go through agent-transcripts/abc.jsonl.",
+                          "Check every file under outputs/strategy/.",
+                          "Use all sources you can find."):
+                self.assertDenied(self.call(brief, model=model), self.MODEL_MSG)
+            self.assertEqual(self.call("Write the memo from state/x/pack.md.", model=model)["permission"], "allow")
+
     def test_agent_file_model_denies(self):
         agents = self.root / ".claude" / "agents"
         agents.mkdir(parents=True)

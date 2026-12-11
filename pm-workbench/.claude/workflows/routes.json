@@ -7,7 +7,8 @@
     "haiku": "claude-4.5-haiku-thinking",
     "inherit": "inherit"
   },
-  "_alt_models_note": "Non-Claude models, named by FAMILY, never by version. scripts/alt_model.py resolves a family to the newest id the gateway or Cursor lists. Families by tier: luna = cheap, terra = mid, sol = high, astra = top (priced above Opus; use only when the PM asks for it by name). task_lanes picks the cheapest tier that does the job: a rubric check is cheap, drafting is mid, and brainstorms run on Claude Sonnet (`claude:sonnet`), which wrote the most useful ideas in the 2026-12-01 side-by-side. Raise a task a tier only after a side-by-side on that task. Claude Code subagents stay Claude-only (the routing hook blocks anything else); Claude Code and Cursor reach these models through `python3 scripts/alt_model.py ask --task <task> --prompt-file <file>`. Codex's default family is codex_family; `alt_model.py sync-codex` writes its newest id.",
+  "_evidence": "Why the suite routes by task tier and not through a gateway auto router: reference/model-routing-evidence.md (230-run side-by-side, December 2026). `python3 scripts/alt_model.py why-not-auto` prints the short version.",
+  "_alt_models_note": "Non-Claude models, named by FAMILY, never by version. scripts/alt_model.py resolves a family to the newest id the gateway or Cursor lists. Families by tier: luna = cheap, terra = mid, sol = high, astra = top (priced above Opus; use only when the PM asks for it by name). task_lanes picks the cheapest tier that does the job: a rubric check is cheap, drafting is mid, and brainstorms run on Claude Sonnet (`claude:sonnet`), which wrote the most useful ideas in the 2026-12-01 side-by-side. Pure multi-document synthesis runs on sol (task `synthesis`). `fallbacks` is the ordered chain scripts/alt_model.py walks when a family is not listed in the current environment or a call to it fails: cheap luna then Claude haiku, mid terra then Claude sonnet, high sol then terra then Claude sonnet. Raise a task a tier only after a side-by-side on that task. Claude Code subagents stay Claude-only (the routing hook blocks anything else); Claude Code and Cursor reach these models through `python3 scripts/alt_model.py ask --task <task> --prompt-file <file>`. Codex's default family is codex_family; `alt_model.py sync-codex` writes its newest id.",
   "alt_models": {
     "provider": "gpt",
     "lanes": {
@@ -24,13 +25,40 @@
       "external-review-draft": "mid",
       "prototype-design-plan": "mid",
       "brainstorm": "claude:sonnet",
+      "synthesis": "high",
     "web-search": "high"
+    },
+    "fallbacks": {
+      "cheap": ["claude:haiku"],
+      "mid": ["claude:sonnet"],
+      "high": ["terra", "claude:sonnet"],
+      "top": ["sol", "terra", "claude:sonnet"]
     },
     "codex_family": "sol",
   "web_search": {
     "timeout_s": 300,
     "max_parallel": 3
   }
+  },
+  "_orchestrator_only_note": "orchestrator_only: when true, an Opus main chat may not edit work files or run changing shell commands (enforce_orchestrator.py); it plans and dispatches. Default false. The env var PM_ORCHESTRATOR_ONLY=1 also turns it on for one chat or one machine.",
+  "orchestrator_only": false,
+  "_task_classes_note": "Every Agent/Task call whose model the kit does not decide (no pinning agent file, not a routed workflow-runner) carries a `Task class: <class>` line in its prompt. The hook blocks a model above the class tier, allows one below it, and an opus-class call also needs `Opus reason: <one sentence why sonnet would not do>`.",
+  "task_classes": {
+    "read": "haiku",
+    "extract": "haiku",
+    "format": "haiku",
+    "bulk-edit": "haiku",
+    "lookup": "haiku",
+    "code-edit": "sonnet",
+    "test-fix": "sonnet",
+    "draft": "sonnet",
+    "review": "sonnet",
+    "judgment": "sonnet",
+    "research": "sonnet",
+    "architecture": "opus",
+    "novel-design": "opus",
+    "deep-synthesis": "opus",
+    "final-review": "opus"
   },
   "clusters": {
     "capture": {

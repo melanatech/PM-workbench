@@ -161,7 +161,8 @@ MODEL = (
 )
 
 MODEL_MARKER = "[MODEL CHECK"
-TOP_TIER = re.compile(r"opus|astra", re.I)
+# Opus, Astra, and the Gemini 4 neon, argon and carbon tiers (measured at $1.14-$1.33 per agent call, about 2x Opus).
+TOP_TIER = re.compile(r"opus|astra|carbon|argon|neon", re.I)
 BULK_READ = re.compile(
     r"\bread\b(?P<what>[^.\n]{0,120}?)\bin\s+full\b|transcripts?\b|\.jsonl\b|\bevery\s+file|\ball\s+(the\s+)?sources\b",
     re.I,

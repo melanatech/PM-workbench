@@ -32,6 +32,17 @@ this card is the check for both. Now:
 after approval the first write is an outline at that path, and no more than `checkpoint:` read calls (default 10,
 3 to 30, or `off`) may go by without the draft changing. `status: done` or `paused` ends it, and a card whose draft
 and card file are both untouched for 12 hours is treated as finished. A card with no `draft:` line never gates reads.
+
+`size:` says what kind of job the card is for (added 2026-12-11). A missing or blank size counts as `work`:
+
+- ``work``: long writing or coding, research plus writing, several files or streams. Every field is required, the
+  draft and checkpoint gate run (default checkpoint 10), and the card covers a fan-out of subagents.
+- ``plan``: the deliverable is a plan, outline or brief someone else carries out. Needs job, streams, read, keep and
+  approved; `draft:` is the plan file itself and the default checkpoint is 20. Carrying the plan out is a new `work`
+  card with a `plan: <path>` line.
+- ``small``: one to three files, a one-sentence change, no research. Needs job, streams and approved. No draft or
+  checkpoint gate, at most three streams, never covers a subagent fan-out, and the card expires two hours after it
+  was last written. A small job that grows needs a new `work` card.
 """
 from __future__ import annotations
 
@@ -53,9 +64,26 @@ GATED_PREFIXES = (
     "outputs/working/",
     "drafts/",
     "roadmap/",
+    "scripts/",
+    "tests/",
+    ".claude/hooks/",
+    ".claude/workflows/",
+    ".claude/skills/",
+    ".claude/agents/",
+    "repos/",
+    "prototypes/",
 )
 REQUIRED = ("job", "audience", "stop", "streams", "read", "keep", "approved")
+SIZES = ("work", "plan", "small")
+REQUIRED_BY_SIZE = {
+    "work": REQUIRED,
+    "plan": ("job", "streams", "read", "keep", "approved"),
+    "small": ("job", "streams", "approved"),
+}
 DEFAULT_CHECKPOINT = 10
+DEFAULT_CHECKPOINT_BY_SIZE = {"work": DEFAULT_CHECKPOINT, "plan": 20}
+SMALL_MAX_STREAMS = 3
+SMALL_EXPIRY_HOURS = 2
 MIN_CHECKPOINT, MAX_CHECKPOINT = 3, 30
 STALE_HOURS = 12
 
@@ -75,11 +103,20 @@ class JobCard:
     draft: str = ""
     checkpoint: str = ""
     status: str = ""
+    size: str = ""
+    plan: str = ""
     source: str = ""  # workspace-relative path of the card file, for messages and staleness
+    mtime: float = 0.0  # when the card file was last written; 0 when unknown (parsed from text)
+
+    @property
+    def kind(self) -> str:
+        """The card's size: work, plan or small. Blank means work; an unknown value is returned as written."""
+        value = (self.size or "").strip().lower()
+        return value or "work"
 
     def missing_fields(self) -> list[str]:
         blank = []
-        for name in REQUIRED:
+        for name in REQUIRED_BY_SIZE.get(self.kind, REQUIRED):
             value = getattr(self, name)
             if name == "streams":
                 if not value:
@@ -134,6 +171,8 @@ def parse_card(text: str, source: str = "") -> JobCard:
         draft=fields.get("draft") or "",
         checkpoint=fields.get("checkpoint") or "",
         status=fields.get("status") or "",
+        size=fields.get("size") or "",
+        plan=fields.get("plan") or "",
         source=source,
     )
 
@@ -157,7 +196,12 @@ def load_cards(root: Path) -> list[JobCard]:
             source = path.relative_to(root).as_posix()
         except ValueError:
             source = path.name
-        cards.append(parse_card(text, source))
+        card = parse_card(text, source)
+        try:
+            card.mtime = path.stat().st_mtime
+        except OSError:
+            pass
+        cards.append(card)
     return cards
 
 
@@ -189,16 +233,25 @@ def stream_block(relative: str, card: JobCard | None) -> list[str]:
     ]
 
 
-def check_card(card: JobCard | None) -> list[str]:
+def check_card(card: JobCard | None, now: float | None = None) -> list[str]:
     if card is None:
         return ["state/job-card.md is missing. Write it before the work starts."]
     if not card.enforce:
         return ["job card enforce is not on."]
+    if card.kind not in SIZES:
+        return [f"job card size is '{card.size}': use work, plan or small (blank means work)."]
     missing = card.missing_fields()
     if missing:
         return [f"job card missing: {', '.join(missing)}"]
     if card.approved.strip().lower() in ("", "pending", "no", "not yet"):
         return ["job card is not approved yet: show it to the PM and record their OK on the approved: line."]
+    if card.kind == "small":
+        if len(card.streams) > SMALL_MAX_STREAMS:
+            return [f"small job card lists {len(card.streams)} streams; a small job touches at most "
+                    f"{SMALL_MAX_STREAMS}. Write a work card for this job."]
+        if card.mtime and (now or time.time()) - card.mtime > SMALL_EXPIRY_HOURS * 3600:
+            return [f"small job card expired ({SMALL_EXPIRY_HOURS} hours since it was written). If the job grew, "
+                    "write a work card; otherwise write a new small card and get the PM's OK."]
     return []
 
 
@@ -208,13 +261,15 @@ def is_approved(card: JobCard | None) -> bool:
 
 def checkpoint_budget(card: JobCard) -> int | None:
     """Read calls allowed between draft updates, or None when the PM turned the checkpoint off."""
+    if card.kind == "small":
+        return None
     raw = (card.checkpoint or "").strip().lower()
     if raw in ("off", "none", "no", "0"):
         return None
     try:
         return max(MIN_CHECKPOINT, min(MAX_CHECKPOINT, int(raw)))
     except ValueError:
-        return DEFAULT_CHECKPOINT
+        return DEFAULT_CHECKPOINT_BY_SIZE.get(card.kind, DEFAULT_CHECKPOINT)
 
 
 def draft_path(card: JobCard, root: Path) -> Path | None:
@@ -235,8 +290,11 @@ def on_stream(relative: str, card: JobCard) -> bool:
 
 def job_active(card: JobCard | None, root: Path, now: float | None = None) -> bool:
     """True while the job is the one being worked: an enforced, approved card that names a draft, not done or
-    paused, and touched (card or draft) within STALE_HOURS. A card from before `draft:` existed is never active."""
-    if card is None or not card.enforce or not is_approved(card) or draft_path(card, root) is None:
+    paused, and touched (card or draft) within STALE_HOURS. A card from before `draft:` existed is never active, and
+    a small card never is: small jobs have no draft or checkpoint gate."""
+    if card is None or card.kind == "small":
+        return False
+    if not card.enforce or not is_approved(card) or draft_path(card, root) is None:
         return False
     if card.status.strip().lower() in ("done", "paused", "complete", "finished"):
         return False
@@ -265,12 +323,15 @@ def active_cards(cards: list[JobCard], root: Path, now: float | None = None) -> 
 
 
 def check_cards(cards: list[JobCard]) -> list[str]:
-    """Findings for a dispatch. Empty when at least one card is complete and approved; otherwise each card's
-    problems, tagged with its file when there is more than one card."""
+    """Findings for a dispatch. Empty when at least one work or plan card is complete and approved; otherwise each
+    card's problems, tagged with its file when there is more than one card. A small card never covers a fan-out."""
     if not cards:
         return check_card(None)
-    if any(card_ok(card) for card in cards):
+    if any(card_ok(card) and card.kind != "small" for card in cards):
         return []
+    if any(card_ok(card) for card in cards):
+        return ["only a small job card is approved, and a small job does not fan out subagents. "
+                "Write a work card (size: work) for this job and get the PM's OK."]
     if len(cards) == 1:
         return check_card(cards[0])
     return [f"{card_name(card)}: {problem}" for card in cards for problem in check_card(card)]

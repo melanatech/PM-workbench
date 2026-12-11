@@ -54,6 +54,30 @@ Subagents are one-directional: dispatch, isolated work, a result comes back. The
 
 Context pressure is a dispatch signal (`_protocol.md` execution modes). Do not thin a deliverable because the session feels full.
 
+## Task classes — every worker call names one
+
+A call whose model the kit does not decide (no agent file that pins a model, not a routed `workflow-runner`) puts `Task class: <class>` in its prompt. `routes.json` `task_classes` maps the class to its top tier. The model may match or sit below that tier, never above it.
+
+| Class | Tier | Use it for |
+|---|---|---|
+| `read` | haiku | Reading files or pages and reporting what is in them. |
+| `extract` | haiku | Pulling fields, rows or quotes out of a source. |
+| `format` | haiku | Reshaping text or tables without changing the content. |
+| `bulk-edit` | haiku | The same mechanical edit across many files. |
+| `lookup` | haiku | Finding one fact or one location. |
+| `code-edit` | sonnet | Writing or changing code, hooks, scripts, config. |
+| `test-fix` | sonnet | Running tests and fixing what fails. |
+| `draft` | sonnet | Writing a human-facing draft. |
+| `review` | sonnet | Checking a draft or a change against its brief. |
+| `judgment` | sonnet | A recommendation that weighs tradeoffs. |
+| `research` | sonnet | Reading several sources for a cited answer. |
+| `architecture` | opus | Structure that many parts depend on. Needs `Opus reason:`. |
+| `novel-design` | opus | A design with no precedent in the workspace. Needs `Opus reason:`. |
+| `deep-synthesis` | opus | Synthesis across many large sources. Needs `Opus reason:`. |
+| `final-review` | opus | The last read of a finished deliverable. Needs `Opus reason:`. |
+
+A missing or unknown class is blocked, and the message lists these classes. A model below the class tier is allowed and logged.
+
 ## Dispatch header — paste into every worker prompt that touches an existing artifact
 
 Workers do not see the chat. Any dispatch (router, Task, or ad-hoc) that adds to, updates, or extends an existing file pastes this block verbatim and does not word the ask as "write a new one" or "build the new page":

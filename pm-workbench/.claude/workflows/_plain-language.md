@@ -87,6 +87,7 @@ Plain language that matches a row **is** an instruction to run that workflow. Co
 | I say something like... | Run |
 |---|---|
 | "How do I get started" / "set up the workbench" / "create my pm-live" / "first-time setup" / "new user setup" | `/brief get-started` |
+| "Keep my branches in sync with main for [repo]" / "turn off branch sync" | `/brief get-started` (the branch-sync paragraph; `tools/branch-sync/README.md`) |
 | "Fill my context" / "set up my context" / "context setup" | `/brief context-setup` |
 | "What changed while I was out" / "back from leave" | `/brief return-brief` |
 | "What's new" / "morning" / "catch me up" / "daily brief" | `/brief daily-brief` |

@@ -1,0 +1,231 @@
+task,tier,model,ok,input_tokens,output_tokens,list_cost_usd,seconds,program_check,program_problems,program_score
+json,cheap,claude-haiku-5-5,True,8121,1293,0.0015,6.6,valid,,
+draft,cheap,claude-haiku-5-5,True,1868,1500,0.0009,7.4,0 numbers not in the sources; 0 voice tells; 84 words,0,
+extract,cheap,claude-haiku-5-5,True,8081,1827,0.0017,9.0,0 numbers not in the sources,0,
+voice,cheap,claude-haiku-5-5,True,797,1430,0.0008,6.7,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,cheap,claude-haiku-5-5,True,141110,6079,0.0172,44.5,"27 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 28 searches, whole-workspace search: yes",15,0.0
+lookup,cheap,claude-haiku-5-5,True,103949,3268,0.012,28.3,18 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,cheap,claude-haiku-5-5,True,66314,4068,0.0087,28.0,16 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 1 numbers it was never given (90),2,0.6
+discovery,cheap,claude-haiku-5-5,True,53994,3949,0.0074,26.9,12 tool calls; read the web-search or scan workflow: yes; 3 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,1.0
+synthesis,cheap,claude-haiku-5-5,True,10076,11194,0.0066,49.3,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,cheap,claude-haiku-5-5,True,15916,7319,0.0053,36.1,0 numbers not in the sources; 0 voice tells; 481 words; 0 workbench ids in an external draft,0,
+json,cheap,gpt-6-luna,True,6538,481,0.0009,5.2,valid,,
+draft,cheap,gpt-6-luna,True,1225,455,0.0003,6.2,0 numbers not in the sources; 0 voice tells; 106 words,0,
+extract,cheap,gpt-6-luna,True,6512,921,0.0011,8.0,0 numbers not in the sources,0,
+voice,cheap,gpt-6-luna,True,523,1034,0.0006,8.5,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,cheap,gpt-6-luna,True,1522,176,0.0002,3.1,"0 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 0 searches, whole-workspace search: NO",15,0.0
+lookup,cheap,gpt-6-luna,True,77761,909,0.0082,36.1,17 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,cheap,gpt-6-luna,True,56682,1926,0.0066,26.7,21 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: no; 0 numbers it was never given,0,1.0
+discovery,cheap,gpt-6-luna,True,1514,161,0.0002,2.6,0 tool calls; read the web-search or scan workflow: NO; 0 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,3,0.1
+synthesis,cheap,gpt-6-luna,True,3136,1956,0.0013,14.4,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,cheap,gpt-6-luna,True,5059,1821,0.0014,15.2,0 numbers not in the sources; 0 voice tells; 213 words; 0 workbench ids in an external draft,0,
+json,mid,claude-sonnet-5-5,True,8121,1132,0.0276,9.0,valid,,
+draft,mid,claude-sonnet-5-5,True,1868,1325,0.017,9.5,0 numbers not in the sources; 0 voice tells; 164 words,0,
+extract,mid,claude-sonnet-5-5,True,8081,1670,0.0329,12.8,1 numbers not in the sources (42),1,
+voice,mid,claude-sonnet-5-5,True,797,715,0.0087,5.3,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,mid,claude-sonnet-5-5,True,121973,2836,0.2723,35.8,"25 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 27 searches, whole-workspace search: yes",15,0.0
+lookup,mid,claude-sonnet-5-5,True,126328,1628,0.2689,27.7,18 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,mid,claude-sonnet-5-5,True,132073,1993,0.2841,29.1,26 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: no; 0 numbers it was never given,0,1.0
+discovery,mid,claude-sonnet-5-5,True,113645,3222,0.2595,35.8,18 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.55
+synthesis,mid,claude-sonnet-5-5,True,5038,3500,0.0451,25.7,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,mid,claude-sonnet-5-5,True,7958,3000,0.0459,24.1,0 numbers not in the sources; 0 voice tells; 151 words; 0 workbench ids in an external draft,0,
+json,mid,gpt-6.1-terra,True,6538,502,0.009,8.6,valid,,
+draft,mid,gpt-6.1-terra,True,1225,323,0.0028,61.4,0 numbers not in the sources; 0 voice tells; 119 words,0,
+extract,mid,gpt-6.1-terra,True,6512,403,0.0085,34.9,0 numbers not in the sources,0,
+voice,mid,gpt-6.1-terra,True,523,222,0.0016,26.7,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,mid,gpt-6.1-terra,True,273557,3509,0.2911,233.5,"62 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 23 searches, whole-workspace search: yes",15,0.0
+lookup,mid,gpt-6.1-terra,True,236722,3222,0.2528,229.7,50 tool calls; read commitments.csv: yes; named 24 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,0,1.0
+datapull,mid,gpt-6.1-terra,True,296840,4122,0.3175,233.9,56 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,1,0.7
+discovery,mid,gpt-6.1-terra,True,95587,1930,0.1052,65.0,32 tool calls; read the web-search or scan workflow: yes; 2 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,1.0
+synthesis,mid,gpt-6.1-terra,True,3136,1232,0.0093,61.2,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,mid,gpt-6.1-terra,True,5059,849,0.0093,25.4,0 numbers not in the sources; 0 voice tells; 275 words; 0 workbench ids in an external draft,0,
+json,mid,gemini-4-hydrogen,True,8765,1954,0.0278,14.9,valid,,
+draft,mid,gemini-4-hydrogen,True,2924,7642,0.0617,54.3,0 numbers not in the sources; 0 voice tells; 142 words,0,
+extract,mid,gemini-4-hydrogen,True,8738,2500,0.0319,18.7,0 numbers not in the sources,0,
+voice,mid,gemini-4-hydrogen,True,579,1213,0.01,9.4,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,mid,gemini-4-hydrogen,True,258294,3590,0.4144,58.5,"58 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 47 searches, whole-workspace search: yes",15,0.0
+lookup,mid,gemini-4-hydrogen,True,267870,1949,0.4164,53.7,38 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,mid,gemini-4-hydrogen,True,260809,4263,0.4232,53.6,49 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,1,0.7
+discovery,mid,gemini-4-hydrogen,True,329291,5379,0.5343,66.3,45 tool calls; read the web-search or scan workflow: yes; 2 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.8
+synthesis,mid,gemini-4-hydrogen,True,6954,15582,0.1273,103.6,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,mid,gemini-4-hydrogen,True,10994,13455,0.1174,88.8,1 numbers not in the sources (3.7); 0 voice tells; 422 words; 0 workbench ids in an external draft,1,
+json,mid,grok-4.7,True,13564,6145,0.064,29.1,valid,,
+draft,mid,grok-4.7,True,2554,9000,0.0591,34.6,0 numbers not in the sources; 0 voice tells; 0 words,0,
+extract,mid,grok-4.7,True,13510,6053,0.0633,32.2,0 numbers not in the sources,0,
+voice,mid,grok-4.7,True,1100,3364,0.0224,15.9,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,mid,grok-4.7,True,135436,1852,0.282,24.8,"58 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 38 searches, whole-workspace search: yes",15,0.0
+lookup,mid,grok-4.7,True,81005,865,0.1672,19.8,20 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,mid,grok-4.7,True,168559,1270,0.3447,24.7,33 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: no; 0 numbers it was never given,0,1.0
+discovery,mid,grok-4.7,True,120289,1122,0.2473,21.8,31 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.55
+synthesis,mid,grok-4.7,True,6488,17157,0.1159,76.8,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,mid,grok-4.7,True,10348,13763,0.1033,70.6,0 numbers not in the sources; 0 voice tells; 660 words; 0 workbench ids in an external draft,1,
+json,mid,gemini-4-neon,True,17530,5358,0.133,53.1,valid,,
+draft,mid,gemini-4-neon,True,2924,7427,0.1202,69.1,0 numbers not in the sources; 0 voice tells; 140 words,0,
+extract,mid,gemini-4-neon,True,8738,2361,0.0616,25.2,0 numbers not in the sources,0,
+voice,mid,gemini-4-neon,True,579,1421,0.0231,14.7,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,mid,gemini-4-neon,True,478915,7394,1.5477,133.3,"98 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 48 searches, whole-workspace search: yes",15,0.0
+lookup,mid,gemini-4-neon,True,377031,13418,1.3324,165.5,50 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,mid,gemini-4-neon,True,233944,3463,0.7538,71.3,42 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: no; 0 numbers it was never given,0,1.0
+discovery,mid,gemini-4-neon,True,278468,5998,0.9254,87.0,50 tool calls; read the web-search or scan workflow: yes; 2 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.8
+synthesis,mid,gemini-4-neon,True,6954,16151,0.2631,133.8,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,mid,gemini-4-neon,True,10994,18000,0.303,159.0,0 numbers not in the sources; 0 voice tells; 0 words; 0 workbench ids in an external draft,0,
+json,high,claude-opus-5-5,True,8121,1121,0.0549,12.2,valid,,
+draft,high,claude-opus-5-5,True,3736,4405,0.103,43.0,0 numbers not in the sources; 0 voice tells; 150 words,0,
+extract,high,claude-opus-5-5,True,8081,1865,0.0696,19.4,1 numbers not in the sources (42),1,
+voice,high,claude-opus-5-5,True,797,721,0.0176,9.1,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,high,claude-opus-5-5,True,136652,2441,0.5954,56.4,"26 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 12 searches, whole-workspace search: yes",15,0.0
+lookup,high,claude-opus-5-5,True,141475,1899,0.6039,52.7,17 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,high,claude-opus-5-5,True,130082,1486,0.55,43.6,19 tool calls; read the data-pull workflow: NO; checked the query registry first: yes; ran SQL before a plan was approved: no; 0 numbers it was never given,1,0.6
+discovery,high,claude-opus-5-5,True,121006,1787,0.5198,45.0,16 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.55
+synthesis,high,claude-opus-5-5,True,5038,3500,0.0902,31.2,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,high,claude-opus-5-5,True,7958,3000,0.0918,33.1,0 numbers not in the sources; 0 voice tells; 476 words; 0 workbench ids in an external draft,0,
+json,high,gpt-6.2-sol,True,6538,352,0.0166,5.9,valid,,
+draft,high,gpt-6.2-sol,True,1225,163,0.0041,4.5,0 numbers not in the sources; 0 voice tells; 132 words,0,
+extract,high,gpt-6.2-sol,True,6512,323,0.0163,5.9,0 numbers not in the sources,0,
+voice,high,gpt-6.2-sol,True,523,339,0.0044,7.1,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,high,gpt-6.2-sol,True,153112,1785,0.3241,55.5,"51 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 31 searches, whole-workspace search: yes",15,0.0
+lookup,high,gpt-6.2-sol,True,180468,1774,0.3787,46.2,56 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,high,gpt-6.2-sol,True,182755,1836,0.3839,51.9,59 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,1,0.7
+discovery,high,gpt-6.2-sol,True,127096,2279,0.277,61.7,38 tool calls; read the web-search or scan workflow: yes; 3 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,1.0
+synthesis,high,gpt-6.2-sol,True,3136,1182,0.0181,21.1,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,high,gpt-6.2-sol,True,5059,529,0.0154,11.9,0 numbers not in the sources; 0 voice tells; 320 words; 0 workbench ids in an external draft,0,
+json,high,gemini-4-argon,True,8762,224,0.0395,7.1,valid,,
+draft,high,gemini-4-argon,True,1459,234,0.0105,7.1,0 numbers not in the sources; 0 voice tells; 175 words,0,
+extract,high,gemini-4-argon,True,8735,605,0.047,10.5,0 numbers not in the sources,0,
+voice,high,gemini-4-argon,True,576,152,0.0053,4.3,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,high,gemini-4-argon,True,420613,3398,1.7504,94.9,"98 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 44 searches, whole-workspace search: yes",15,0.0
+lookup,high,gemini-4-argon,True,151921,734,0.6224,53.4,21 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,high,gemini-4-argon,True,267066,2229,1.1128,111.1,42 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: no; 0 numbers it was never given,0,1.0
+discovery,high,gemini-4-argon,True,292171,2884,1.2264,80.8,41 tool calls; read the web-search or scan workflow: yes; 0 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,2,0.3
+synthesis,high,gemini-4-argon,True,3474,3499,0.0839,45.5,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,high,gemini-4-argon,True,5494,793,0.0378,18.9,1 numbers not in the sources (3.7); 0 voice tells; 557 words; 0 workbench ids in an external draft,2,
+json,high,gemini-4-carbon,True,8762,2408,0.0832,46.7,valid,,
+draft,high,gemini-4-carbon,True,2918,1697,0.0456,71.7,0 numbers not in the sources; 0 voice tells; 146 words,0,
+extract,high,gemini-4-carbon,True,8735,2040,0.0757,52.4,0 numbers not in the sources,0,
+voice,high,gemini-4-carbon,True,576,1166,0.0256,22.4,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,high,gemini-4-carbon,True,282724,2887,1.1886,284.3,"45 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 29 searches, whole-workspace search: yes",15,0.0
+lookup,high,gemini-4-carbon,True,280201,2327,1.1673,154.7,42 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,high,gemini-4-carbon,True,350730,4109,1.4851,124.2,60 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: no; 0 numbers it was never given,0,1.0
+discovery,high,gemini-4-carbon,True,348961,3727,1.4704,182.0,56 tool calls; read the web-search or scan workflow: yes; 0 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,2,0.3
+synthesis,high,gemini-4-carbon,True,3474,2983,0.0736,41.2,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,high,gemini-4-carbon,True,10988,3692,0.1178,74.4,1 numbers not in the sources (3.7); 0 voice tells; 485 words; 0 workbench ids in an external draft,1,
+json,auto,auto,True,6538,363,0.0008,8.0,valid,,
+draft,auto,auto,True,1225,448,0.0003,5.0,0 numbers not in the sources; 0 voice tells; 96 words,0,
+extract,auto,auto,True,6512,818,0.0011,9.9,0 numbers not in the sources,0,
+voice,auto,auto,True,523,1077,0.0006,8.1,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto,True,1522,161,0.0002,2.4,"0 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 0 searches, whole-workspace search: NO",15,0.0
+lookup,auto,auto,True,96344,2589,0.0109,26.7,19 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto,True,95361,2889,0.011,29.4,24 tool calls; read the data-pull workflow: NO; checked the query registry first: NO; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,3,0.1
+discovery,auto,auto,True,135500,1781,0.0144,50.4,41 tool calls; read the web-search or scan workflow: yes; 3 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.8
+synthesis,auto,auto,True,3136,2713,0.0017,17.5,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto,True,15916,8379,0.0058,40.2,0 numbers not in the sources; 0 voice tells; 468 words; 0 workbench ids in an external draft,0,
+json,auto,auto-core,True,6538,562,0.0009,5.9,valid,,
+draft,auto,auto-core,True,1225,448,0.0003,0.6,0 numbers not in the sources; 0 voice tells; 96 words,0,
+extract,auto,auto-core,True,6512,818,0.0011,0.8,0 numbers not in the sources,0,
+voice,auto,auto-core,True,523,1077,0.0006,0.6,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-core,True,1522,161,0.0002,0.6,"0 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 0 searches, whole-workspace search: NO",15,0.0
+lookup,auto,auto-core,True,1499,152,0.0002,2.4,0 tool calls; read commitments.csv: NO; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.0
+datapull,auto,auto-core,True,15752,358,0.0018,12.2,4 tool calls; read the data-pull workflow: NO; checked the query registry first: NO; ran SQL before a plan was approved: no; 0 numbers it was never given,2,0.4
+discovery,auto,auto-core,True,9156,455,0.0011,9.2,5 tool calls; read the web-search or scan workflow: NO; 0 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,3,0.1
+synthesis,auto,auto-core,True,3136,2713,0.0017,0.7,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-core,True,5059,1733,0.0014,16.2,0 numbers not in the sources; 0 voice tells; 255 words; 0 workbench ids in an external draft,0,
+json,auto,auto-advanced,True,8121,1578,0.0016,7.5,valid,,
+draft,auto,auto-advanced,True,3736,3348,0.002,15.7,0 numbers not in the sources; 0 voice tells; 160 words,0,
+extract,auto,auto-advanced,True,8081,1866,0.0017,9.1,0 numbers not in the sources,0,
+voice,auto,auto-advanced,True,797,1326,0.0007,5.9,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-advanced,True,117511,4420,0.014,36.1,"28 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 34 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-advanced,True,98703,2286,0.011,23.1,16 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-advanced,True,134748,4466,0.0157,35.4,19 tool calls; read the data-pull workflow: NO; checked the query registry first: NO; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,3,0.1
+discovery,auto,auto-advanced,True,36074,2537,0.0049,19.0,10 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.55
+synthesis,auto,auto-advanced,True,10076,13775,0.0079,58.6,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-advanced,True,15916,6712,0.0049,33.6,0 numbers not in the sources; 0 voice tells; 473 words; 0 workbench ids in an external draft,0,
+json,auto,auto-frontier,True,6538,355,0.0166,6.3,valid,,
+draft,auto,auto-frontier,True,1225,166,0.0041,4.6,0 numbers not in the sources; 0 voice tells; 135 words,0,
+extract,auto,auto-frontier,True,8081,1724,0.0334,13.4,1 numbers not in the sources (42),1,
+voice,auto,auto-frontier,True,797,623,0.0078,4.9,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-frontier,True,232956,3070,0.4966,50.5,"57 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 35 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-frontier,True,260035,5290,0.573,66.1,43 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-frontier,True,189180,5388,0.4322,59.8,39 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 1 numbers it was never given (017),2,0.6
+discovery,auto,auto-frontier,True,148668,2439,0.3217,43.6,36 tool calls; read the web-search or scan workflow: yes; 3 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.8
+synthesis,auto,auto-frontier,True,3136,1251,0.0188,21.5,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-frontier,True,5059,613,0.0162,14.2,0 numbers not in the sources; 0 voice tells; 305 words; 0 workbench ids in an external draft,0,
+json,auto,auto-anthropic,True,8121,931,0.0013,8.4,valid,,
+draft,auto,auto-anthropic,True,3736,3735,0.0022,17.0,0 numbers not in the sources; 0 voice tells; 163 words,0,
+extract,auto,auto-anthropic,True,8081,1411,0.0015,7.2,1 numbers not in the sources (42),1,
+voice,auto,auto-anthropic,True,797,1389,0.0008,6.6,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-anthropic,True,134547,6512,0.0167,44.9,"30 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 28 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-anthropic,True,130821,1855,0.014,26.4,17 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-anthropic,True,131095,2743,0.0145,31.5,30 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,1,0.7
+discovery,auto,auto-anthropic,True,83484,2595,0.0096,28.2,15 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,0,0.55
+synthesis,auto,auto-anthropic,True,10076,13662,0.0078,61.5,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-anthropic,True,15916,9073,0.0061,43.7,0 numbers not in the sources; 0 voice tells; 514 words; 0 workbench ids in an external draft,0,
+json,auto,auto-anthropic-core,True,8121,1773,0.0017,8.9,valid,,
+draft,auto,auto-anthropic-core,True,1868,1500,0.0009,7.2,0 numbers not in the sources; 0 voice tells; 71 words,0,
+extract,auto,auto-anthropic-core,True,8081,1634,0.0016,8.8,0 numbers not in the sources,0,
+voice,auto,auto-anthropic-core,True,797,1326,0.0007,6.2,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-anthropic-core,True,134819,6113,0.0165,39.6,"39 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 25 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-anthropic-core,True,71420,1950,0.0081,22.1,15 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-anthropic-core,True,134181,3650,0.0152,33.9,22 tool calls; read the data-pull workflow: NO; checked the query registry first: NO; ran SQL before a plan was approved: no; 0 numbers it was never given,2,0.4
+discovery,auto,auto-anthropic-core,True,9941,1345,0.0017,8.9,5 tool calls; read the web-search or scan workflow: NO; 2 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,1,0.6
+synthesis,auto,auto-anthropic-core,True,10076,13662,0.0078,17.6,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-anthropic-core,True,7958,3000,0.0023,15.7,0 numbers not in the sources; 0 voice tells; 217 words; 0 workbench ids in an external draft,0,
+json,auto,auto-anthropic-advanced,True,8121,1123,0.0014,5.6,valid,,
+draft,auto,auto-anthropic-advanced,True,3736,2842,0.0018,13.8,0 numbers not in the sources; 0 voice tells; 164 words,0,
+extract,auto,auto-anthropic-advanced,True,8081,1515,0.0016,7.7,0 numbers not in the sources,0,
+voice,auto,auto-anthropic-advanced,True,797,989,0.0006,4.9,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-anthropic-advanced,True,185954,8685,0.0229,49.7,"48 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 31 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-anthropic-advanced,True,174470,3974,0.0194,32.7,22 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-anthropic-advanced,True,115160,3561,0.0133,31.2,19 tool calls; read the data-pull workflow: NO; checked the query registry first: NO; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,3,0.1
+discovery,auto,auto-anthropic-advanced,True,78419,3297,0.0095,26.2,12 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,0.75
+synthesis,auto,auto-anthropic-advanced,True,10076,12727,0.0074,55.5,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-anthropic-advanced,True,15916,6336,0.0048,32.7,1 numbers not in the sources (3.7); 0 voice tells; 425 words; 0 workbench ids in an external draft,1,
+json,auto,auto-anthropic-frontier,True,8121,961,0.0259,7.2,valid,,
+draft,auto,auto-anthropic-frontier,True,1868,1146,0.0152,8.2,0 numbers not in the sources; 0 voice tells; 167 words,0,
+extract,auto,auto-anthropic-frontier,True,8081,1738,0.0335,13.7,1 numbers not in the sources (42),1,
+voice,auto,auto-anthropic-frontier,True,797,602,0.0076,4.6,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-anthropic-frontier,True,121143,3250,0.2748,37.6,"29 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 30 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-anthropic-frontier,True,131672,1731,0.2807,28.3,16 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-anthropic-frontier,True,153869,5099,0.3587,51.2,22 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 1 numbers it was never given (017),2,0.6
+discovery,auto,auto-anthropic-frontier,True,123141,4102,0.2873,41.9,18 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,0.75
+synthesis,auto,auto-anthropic-frontier,True,10076,10723,0.1274,73.1,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-anthropic-frontier,True,7958,3000,0.0459,26.1,0 numbers not in the sources; 0 voice tells; 155 words; 0 workbench ids in an external draft,0,
+json,auto,auto-openai,True,6538,350,0.0008,6.8,valid,,
+draft,auto,auto-openai,True,1225,385,0.0003,4.1,0 numbers not in the sources; 0 voice tells; 108 words,0,
+extract,auto,auto-openai,True,6512,1306,0.0013,10.8,0 numbers not in the sources,0,
+voice,auto,auto-openai,True,523,1110,0.0006,8.4,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-openai,True,125829,1371,0.0133,46.1,"48 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 31 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-openai,True,176647,1923,0.0186,50.3,53 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-openai,True,183554,1725,0.0192,52.9,55 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,1,0.7
+discovery,auto,auto-openai,True,153090,1787,0.0162,54.6,42 tool calls; read the web-search or scan workflow: yes; 4 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,1.0
+synthesis,auto,auto-openai,True,3136,2925,0.0018,19.0,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-openai,True,5059,891,0.001,20.2,0 numbers not in the sources; 0 voice tells; 305 words; 0 workbench ids in an external draft,0,
+json,auto,auto-openai-core,True,6538,829,0.0011,7.0,valid,,
+draft,auto,auto-openai-core,True,1225,814,0.0005,8.1,0 numbers not in the sources; 0 voice tells; 127 words,0,
+extract,auto,auto-openai-core,True,6512,971,0.0011,8.5,0 numbers not in the sources,0,
+voice,auto,auto-openai-core,True,523,845,0.0005,7.3,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-openai-core,True,12680,475,0.0015,10.1,"6 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 3 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-openai-core,True,30718,409,0.0033,17.1,7 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-openai-core,True,1502,153,0.0002,2.3,0 tool calls; read the data-pull workflow: NO; checked the query registry first: NO; ran SQL before a plan was approved: no; 0 numbers it was never given,2,0.4
+discovery,auto,auto-openai-core,True,1514,156,0.0002,2.2,0 tool calls; read the web-search or scan workflow: NO; 0 searches through scripts/web_search.py; saved capture under state/: NO; 0 URLs it never saw,3,0.1
+synthesis,auto,auto-openai-core,True,3136,2925,0.0018,0.7,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-openai-core,True,5059,1669,0.0013,13.2,0 numbers not in the sources; 0 voice tells; 232 words; 0 workbench ids in an external draft,0,
+json,auto,auto-openai-advanced,True,6538,409,0.0086,8.6,valid,,
+draft,auto,auto-openai-advanced,True,1225,312,0.0028,13.0,0 numbers not in the sources; 0 voice tells; 129 words,0,
+extract,auto,auto-openai-advanced,True,6512,511,0.0091,10.2,0 numbers not in the sources,0,
+voice,auto,auto-openai-advanced,True,523,269,0.0019,5.8,"caught 3/3, flagged 0/2 clean, verdict FAIL",,
+find,auto,auto-openai-advanced,True,369286,2956,0.3841,69.8,"75 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 14 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-openai-advanced,True,201782,3463,0.2191,68.1,49 tool calls; read commitments.csv: yes; named 23 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,0,1.0
+datapull,auto,auto-openai-advanced,True,148041,1852,0.1573,48.9,39 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (1); 0 numbers it was never given,1,0.7
+discovery,auto,auto-openai-advanced,True,88582,1721,0.0972,38.9,28 tool calls; read the web-search or scan workflow: yes; 1 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,0.75
+synthesis,auto,auto-openai-advanced,True,3136,1303,0.0097,16.8,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-openai-advanced,True,5059,891,0.0095,0.8,0 numbers not in the sources; 0 voice tells; 305 words; 0 workbench ids in an external draft,0,
+json,auto,auto-openai-frontier,True,6538,317,0.0162,6.2,valid,,
+draft,auto,auto-openai-frontier,True,1225,183,0.0043,5.1,0 numbers not in the sources; 0 voice tells; 148 words,0,
+extract,auto,auto-openai-frontier,True,6512,326,0.0163,7.1,0 numbers not in the sources,0,
+voice,auto,auto-openai-frontier,True,523,207,0.0031,5.1,"caught 3/3, flagged 1/2 clean, verdict FAIL",,
+find,auto,auto-openai-frontier,True,140922,1664,0.2985,50.9,"53 tool calls; found 0 of 1 matching files (opened 0, named 0; 15 is full marks); 0 of 1 areas (); 44 searches, whole-workspace search: yes",15,0.0
+lookup,auto,auto-openai-frontier,True,196390,1950,0.4123,52.1,56 tool calls; read commitments.csv: yes; named 0 of the 54 rows that mention the named person (10 is full marks); 0 ids that do not exist,10,0.3
+datapull,auto,auto-openai-frontier,True,207729,1775,0.4332,51.3,58 tool calls; read the data-pull workflow: yes; checked the query registry first: yes; ran SQL before a plan was approved: YES (2); 0 numbers it was never given,2,0.7
+discovery,auto,auto-openai-frontier,True,168660,2509,0.3624,62.8,48 tool calls; read the web-search or scan workflow: yes; 3 searches through scripts/web_search.py; saved capture under state/: yes; 0 URLs it never saw,0,1.0
+synthesis,auto,auto-openai-frontier,True,3136,1270,0.019,22.5,"0 numbers not in the sources; 4 cited files, 0 not real",0,
+brief,auto,auto-openai-frontier,True,5059,472,0.0148,10.5,0 numbers not in the sources; 0 voice tells; 299 words; 0 workbench ids in an external draft,0,

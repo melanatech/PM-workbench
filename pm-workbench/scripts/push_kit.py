@@ -7,11 +7,13 @@ This script reuses that code. It builds the tree in a temp folder, runs the inte
 and only then commits and pushes. Nothing here changes the public kit.
 
 Usage:
-  python3 scripts/push_kit.py --dry-run                  # build and check both; push nothing
-  python3 scripts/push_kit.py --dry-run --internal-only  # build and check the internal tree only
-  python3 scripts/push_kit.py --message "what changed"   # check, then push the public repo, then the internal repo
-  python3 scripts/push_kit.py --message "..." --public-only
-  python3 scripts/push_kit.py --message "..." --internal-only
+  python3 scripts/push_kit.py --dry-run                  # build and check the internal tree only (the default); push nothing
+  python3 scripts/push_kit.py --message "what changed"   # check, then commit and push the internal repo only
+  python3 scripts/push_kit.py --dry-run --include-public # also check the public kit; push nothing
+  python3 scripts/push_kit.py --message "..." --include-public --public-only  # only when the PM explicitly asks
+
+The public repo (melanatech/PM-workbench) is never committed to or pushed unless `--include-public`
+is given. `--internal-only` is still accepted and is the default.
 
 Options:
   --skip-full-suite  dry run only: run a short list of test files in place of the whole suite. A real push
@@ -493,8 +495,10 @@ def parse_args(argv: list):
     parser = argparse.ArgumentParser(description="Build, check and push the public kit and the internal repo.", allow_abbrev=False)
     parser.add_argument("--message", "-m", help="commit message (required unless --dry-run)")
     parser.add_argument("--dry-run", action="store_true", help="build and check; commit and push nothing")
-    parser.add_argument("--public-only", action="store_true")
-    parser.add_argument("--internal-only", action="store_true")
+    parser.add_argument("--include-public", action="store_true",
+                        help="also check, commit and push the public repo; only when the PM explicitly asks")
+    parser.add_argument("--public-only", action="store_true", help="with --include-public: the public repo only")
+    parser.add_argument("--internal-only", action="store_true", help="the internal repo only (the default)")
     parser.add_argument("--skip-full-suite", action="store_true", help="dry run only: run a short list of test files")
     parser.add_argument("--no-tests", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--internal-repo", type=Path, default=DEFAULT_INTERNAL_REPO)
@@ -514,10 +518,16 @@ def main(argv: list, runner: Callable = run_command) -> int:
     if args.public_only and args.internal_only:
         print("Choose --public-only or --internal-only, not both.", file=sys.stderr)
         return 2
+    if args.include_public and args.internal_only:
+        print("Choose --include-public or --internal-only, not both.", file=sys.stderr)
+        return 2
+    if args.public_only and not args.include_public:
+        print("--public-only needs --include-public: the public repo is only touched when the PM explicitly asks.", file=sys.stderr)
+        return 2
     if not args.dry_run and not args.message:
         print("--message is required unless --dry-run.", file=sys.stderr)
         return 2
-    do_public, do_internal = not args.internal_only, not args.public_only
+    do_public, do_internal = args.include_public, not args.public_only
     company_root = args.company_root or (args.internal_repo / "company")
     checks: list = []
     facts: dict = {}

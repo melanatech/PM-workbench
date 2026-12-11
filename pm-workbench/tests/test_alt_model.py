@@ -60,6 +60,119 @@ class Routes(unittest.TestCase):
             alt_model.lane_family(alt, lane="no-such-lane")
 
 
+class Fallback(unittest.TestCase):
+    """A family a source does not list falls through routes.json alt_models.fallbacks, across families, to a Claude alias."""
+
+    def setUp(self):
+        self.alt = alt_model.load_alt()
+
+    def chain(self, task):
+        return alt_model.family_chain(self.alt, task=task)
+
+    def test_pure_synthesis_defaults_to_sol_then_terra_then_claude_sonnet(self):
+        self.assertEqual(alt_model.lane_family(self.alt, task="synthesis"), "sol")
+        self.assertEqual(self.chain("synthesis"), ["sol", "terra", "claude:sonnet"])
+        self.assertEqual(alt_model.pick(self.alt, self.chain("synthesis"), "gateway", GATEWAY), ("sol", "gpt-6.2-sol"))
+
+    def test_synthesis_falls_to_terra_when_sol_is_not_listed(self):
+        ids = [i for i in GATEWAY if not i.endswith("-sol")]
+        self.assertEqual(alt_model.pick(self.alt, self.chain("synthesis"), "gateway", ids), ("terra", "gpt-6.1-terra"))
+
+    def test_synthesis_falls_to_claude_sonnet_when_no_openai_family_is_listed(self):
+        self.assertEqual(alt_model.pick(self.alt, self.chain("synthesis"), "gateway", ["claude-haiku-5-5"]), ("claude:sonnet", "claude:sonnet"))
+        self.assertEqual(alt_model.pick(self.alt, self.chain("synthesis"), "cursor", []), ("claude:sonnet", "claude:sonnet"))
+
+    def test_the_cursor_source_falls_back_the_same_way(self):
+        ids = ["gpt-5.6-terra-high", "claude-opus-5-5-high"]
+        self.assertEqual(alt_model.pick(self.alt, self.chain("synthesis"), "cursor", ids), ("terra", "gpt-5.6-terra-high"))
+
+    def test_drafts_go_terra_then_claude_sonnet(self):
+        for task in ("generic-writing", "human-facing-draft", "external-review-draft", "prototype-design-plan"):
+            self.assertEqual(self.chain(task), ["terra", "claude:sonnet"], task)
+        self.assertEqual(alt_model.pick(self.alt, self.chain("generic-writing"), "gateway", ["gpt-6-luna"]), ("claude:sonnet", "claude:sonnet"))
+
+    def test_the_voice_check_goes_luna_then_claude_haiku(self):
+        self.assertEqual(self.chain("voice-check"), ["luna", "claude:haiku"])
+        self.assertEqual(alt_model.pick(self.alt, self.chain("voice-check"), "gateway", ["gpt-6.2-sol"]), ("claude:haiku", "claude:haiku"))
+        self.assertEqual(alt_model.pick(self.alt, self.chain("voice-check"), "gateway", GATEWAY), ("luna", "gpt-6-luna"))
+
+    def test_a_claude_task_and_an_explicit_family_have_no_chain(self):
+        self.assertEqual(self.chain("brainstorm"), ["claude:sonnet"])
+        self.assertEqual(alt_model.family_chain(self.alt, family="astra"), ["astra"])
+        self.assertIsNone(alt_model.pick(self.alt, ["astra"], "gateway", ["gpt-6-sol"]))
+
+    def test_every_fallback_names_a_family_or_a_claude_alias_and_never_a_version(self):
+        for lane, later in self.alt["fallbacks"].items():
+            self.assertIn(lane, self.alt["lanes"])
+            for entry in later:
+                self.assertTrue(entry in self.alt["lanes"].values() or entry in {"claude:haiku", "claude:sonnet"}, entry)
+
+    def run_cli(self, *argv, ids_env=None):
+        env = {**os.environ, "ALT_MODEL_AGENT": "/nonexistent-agent", "ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "ANTHROPIC_API_KEY": "x",
+               "ALT_MODEL_NO_COOLDOWN": "1"}
+        return subprocess.run([sys.executable, str(KIT / "scripts" / "alt_model.py"), *argv], capture_output=True, text=True, env=env)
+
+    def test_resolve_on_an_environment_with_no_openai_family_prints_the_claude_fallback(self):
+        done = self.run_cli("resolve", "--task", "synthesis")
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "claude:sonnet"))
+        self.assertIn("fallback: sol unavailable, using claude:sonnet", done.stderr)
+
+    def test_no_fallback_stops_at_the_first_family(self):
+        done = self.run_cli("resolve", "--task", "synthesis", "--no-fallback")
+        self.assertEqual(done.returncode, alt_model.UNAVAILABLE)
+        self.assertIn("no sol model is listed", done.stderr)
+
+
+class KeyHelper(unittest.TestCase):
+    """apiKeyHelper runs without a shell: tokens are split like a shell would and `~` is expanded."""
+
+    def test_tilde_is_expanded_and_the_helper_runs_without_a_shell(self):
+        with tempfile.TemporaryDirectory() as home:
+            bin_dir = Path(home) / "bin"
+            bin_dir.mkdir()
+            helper = bin_dir / "helper"
+            helper.write_text('#!/bin/sh\necho "key-$1"\n')
+            helper.chmod(0o755)
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                calls = []
+                real = subprocess.run
+
+                def spy(*args, **kwargs):
+                    calls.append(kwargs.get("shell", False))
+                    return real(*args, **kwargs)
+
+                with mock.patch.object(alt_model.subprocess, "run", spy):
+                    self.assertEqual(alt_model.run_key_helper("~/bin/helper --flag"), "key---flag")
+                self.assertEqual(calls, [False])
+
+    def test_a_quoted_path_with_a_space_stays_one_token(self):
+        with tempfile.TemporaryDirectory() as home:
+            helper = Path(home) / "my bin" / "helper"
+            helper.parent.mkdir()
+            helper.write_text("#!/bin/sh\necho ok\n")
+            helper.chmod(0o755)
+            self.assertEqual(alt_model.run_key_helper(f'"{helper}"'), "ok")
+
+    def test_malformed_missing_or_non_string_helpers_give_an_empty_key(self):
+        for bad in ('echo "unbalanced', "", "   ", None, 7, ["echo", "x"], "/nonexistent/helper-xyz"):
+            self.assertEqual(alt_model.run_key_helper(bad), "", repr(bad))
+
+
+class WhyNotAuto(unittest.TestCase):
+    def test_the_evidence_page_exists_and_the_command_prints_its_summary_and_path(self):
+        self.assertTrue((KIT / "reference" / "model-routing-evidence.md").is_file())
+        for name in ("why-not-auto", "evidence"):
+            done = subprocess.run([sys.executable, str(KIT / "scripts" / "alt_model.py"), name], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("Auto cannot be audited", done.stdout)
+            self.assertIn("reference/model-routing-evidence.md", done.stdout)
+
+    def test_routes_json_points_at_the_evidence(self):
+        routes = json.loads((KIT / ".claude" / "workflows" / "routes.json").read_text())
+        self.assertEqual(routes["_evidence"].split(":")[1].split(" (")[0].strip(), "reference/model-routing-evidence.md")
+
+
 class SyncCodex(unittest.TestCase):
     CONFIG = 'approval_policy = "never"\nmodel = "gpt-6.1-sol"\nmodel_provider = "gocode"\n\n[model_providers.gocode]\nname = "GoCode"\nmodel = "keep-me"\n'
 

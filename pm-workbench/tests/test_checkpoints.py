@@ -159,6 +159,11 @@ class WhenItAppliesTests(Case):
         os.utime(self.root / "state" / "job-card.md", (old, old))
         self.assertEqual(self.read(10).returncode, 0)
 
+    def test_a_small_card_never_gates_reads(self):
+        (self.root / "state" / "job-card.md").write_text(
+            CARD.format(approved="go", budget="3", status="active") + "size: small\n")
+        self.assertEqual(self.read(6).returncode, 0)
+
     def test_checkpoint_off_disables_the_gate(self):
         self.card(budget="off")
         self.assertEqual(self.read(30).returncode, 0)
@@ -355,7 +360,7 @@ class WiringTests(unittest.TestCase):
 
     def test_the_template_and_card_module_know_the_new_fields(self):
         template = (KIT / "reference" / "templates" / "job-card.md").read_text()
-        for field in ("draft:", "checkpoint:", "status:"):
+        for field in ("draft:", "checkpoint:", "status:", "size:"):
             self.assertIn(field, template)
 
 

@@ -13,10 +13,6 @@ Pick haiku for reading, extracting, formatting and bulk writing; sonnet for judg
 Why a named model and not a gateway `auto` or `auto-*` router: reference/model-routing-evidence.md (230-run side-by-side,
 December 2026; `python3 scripts/alt_model.py why-not-auto` prints the summary). Auto runs report the router's name, not the
 model that answered, so a wrong call cannot be traced, and they skipped workflow gates more often than the named models.
-Task classes (2026-12-11): a call whose model the kit does not decide (no agent file that pins a model, not a routed
-workflow-runner) carries `Task class: <class>` in its prompt. routes.json `task_classes` maps each class to a tier.
-Missing or unknown class: blocked. A model above the class tier: blocked. Below it: allowed and logged. An opus-class
-call also carries `Opus reason: <one sentence why sonnet would not do>`, unless a PM `opus_until` exception is active.
 Why a named model and not a gateway `auto` or `auto-*` router: reference/model-routing-evidence.md (230-run side-by-side,
 December 2026; `python3 scripts/alt_model.py why-not-auto` prints the summary). Auto runs report the router's name, not the
 model that answered, so a wrong call cannot be traced, and they skipped workflow gates more often than the named models.
@@ -67,15 +63,6 @@ OPUS_ESTIMATE = ("To use Opus here: tell the PM what the agent will do and this 
                  "state/model-exceptions.json and call again.")
 
 
-CLASS_LINE = re.compile(r"^[ \t>*_`-]*Task class\s*:\s*\**\s*([A-Za-z][A-Za-z-]*)", re.I | re.M)
-OPUS_REASON = re.compile(r"^[ \t>*_`-]*Opus reason\s*:\s*\**\s*(\S.{9,})", re.I | re.M)
-DEFAULT_CLASSES = {
-    "read": "haiku", "extract": "haiku", "format": "haiku", "bulk-edit": "haiku", "lookup": "haiku",
-    "code-edit": "sonnet", "test-fix": "sonnet", "draft": "sonnet", "review": "sonnet", "judgment": "sonnet",
-    "research": "sonnet", "architecture": "opus", "novel-design": "opus", "deep-synthesis": "opus", "final-review": "opus",
-}
-
-
 def tier(model):
     m = (model or "").lower()
     if "fable" in m or "mythos" in m:
@@ -120,20 +107,6 @@ def route_for(base, prompt):
         return "", ""
     name = min(hits)[1]
     return name, named[name]
-
-
-def task_classes(base):
-    try:
-        found = json.loads((base / ".claude" / "workflows" / "routes.json").read_text(encoding="utf-8"))["task_classes"]
-        if isinstance(found, dict) and found:
-            return {str(k).lower(): str(v).lower() for k, v in found.items()}
-    except (OSError, ValueError, KeyError):
-        pass
-    return dict(DEFAULT_CLASSES)
-
-
-def class_listing(classes):
-    return "; ".join(f"{t}: " + ", ".join(k for k, v in classes.items() if v == t) for t in TIERS)
 
 
 def exception_active(base, key):
@@ -183,26 +156,7 @@ def decide(base, tool_input):
         deep = re.search(r"execution mode:\s*\**deep", prompt, re.I) is not None
         if routed and effective != routed and not (deep and effective == "opus"):
             return False, f"workflow `{workflow}` is routed to {routed} in routes.json; this call asks for {effective}. Dispatch the runner with model: {routed}.", effective
-    class_opus = False
-    if pinned_tier == "" and kind != "workflow-runner":
-        classes = task_classes(base)
-        found = CLASS_LINE.search(prompt)
-        name = found.group(1).lower() if found else ""
-        if name not in classes:
-            seen = f"`Task class: {name}` is not a known class. " if name else "The prompt has no `Task class:` line. "
-            return False, (seen + "This call's model is not decided by the kit, so the prompt must carry `Task class: <class>`. "
-                           "Classes by tier, " + class_listing(classes) + ". Pick the class that fits the task and a model at or below its tier."), effective
-        allowed_tier = classes[name]
-        if TIERS.index(effective) > TIERS.index(allowed_tier):
-            return False, (f"class `{name}` is {allowed_tier}-tier; this call asks for {effective}. Use {allowed_tier} (or lower), "
-                           f"or pick the class that matches the work. Classes by tier, " + class_listing(classes) + "."), effective
-        if allowed_tier == "opus" and effective == "opus" and not OPUS_REASON.search(prompt) and not exception_active(base, "opus_until"):
-            return False, (f"class `{name}` is opus-class; add `Opus reason: <one sentence why sonnet would not do>` to the prompt. " + OPUS_ESTIMATE), effective
-        class_opus = allowed_tier == "opus" and effective == "opus"
-        if TIERS.index(effective) < TIERS.index(allowed_tier):
-            effective_note = f"below class tier ({name}: {allowed_tier})"
-            return True, effective_note, effective
-    if effective == "opus" and not class_opus:
+    if effective == "opus":
         pinned = agent_model(base, kind) == "opus" and kind != "workflow-runner"
         _, routed = route_for(base, prompt) if kind == "workflow-runner" else ("", "")
         deep = re.search(r"execution mode:\s*\**deep", prompt, re.I) is not None

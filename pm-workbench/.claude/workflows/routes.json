@@ -40,26 +40,6 @@
     "max_parallel": 3
   }
   },
-  "_orchestrator_only_note": "orchestrator_only: when true, an Opus main chat may not edit work files or run changing shell commands (enforce_orchestrator.py); it plans and dispatches. Default false. The env var PM_ORCHESTRATOR_ONLY=1 also turns it on for one chat or one machine.",
-  "orchestrator_only": false,
-  "_task_classes_note": "Every Agent/Task call whose model the kit does not decide (no pinning agent file, not a routed workflow-runner) carries a `Task class: <class>` line in its prompt. The hook blocks a model above the class tier, allows one below it, and an opus-class call also needs `Opus reason: <one sentence why sonnet would not do>`.",
-  "task_classes": {
-    "read": "haiku",
-    "extract": "haiku",
-    "format": "haiku",
-    "bulk-edit": "haiku",
-    "lookup": "haiku",
-    "code-edit": "sonnet",
-    "test-fix": "sonnet",
-    "draft": "sonnet",
-    "review": "sonnet",
-    "judgment": "sonnet",
-    "research": "sonnet",
-    "architecture": "opus",
-    "novel-design": "opus",
-    "deep-synthesis": "opus",
-    "final-review": "opus"
-  },
   "clusters": {
     "capture": {
       "meeting-closeout": {

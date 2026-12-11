@@ -188,16 +188,6 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "PY=$(command -v python3 || command -v python); \"$PY\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/enforce_orchestrator.py\"",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "Task|Agent",
         "hooks": [
           {

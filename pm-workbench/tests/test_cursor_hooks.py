@@ -1026,12 +1026,12 @@ class ClaudeBridgeInCursor(unittest.TestCase):
                     "subagent_type": "generalPurpose",
                     "model": "gpt-5.6-astra-high",
                     "description": "heavy",
-                    "prompt": "Task class: architecture\ndo work",
+                    "prompt": "do work",
                 },
             }
         )
         self.assertEqual(astra_blocked.get("permission"), "deny")
-        self.assertIn("Opus reason", astra_blocked.get("agent_message", ""))
+        self.assertIn("opus is not routed", astra_blocked.get("agent_message", ""))
 
         luna_ok, _ = self.run_cursor_bridge(
             {
@@ -1042,7 +1042,7 @@ class ClaudeBridgeInCursor(unittest.TestCase):
                     "subagent_type": "generalPurpose",
                     "model": "gpt-5.6-luna-high",
                     "description": "quick read",
-                    "prompt": "Task class: read\nread one file",
+                    "prompt": "read one file",
                 },
             }
         )
